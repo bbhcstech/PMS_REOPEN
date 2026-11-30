@@ -11,9 +11,11 @@ use App\Models\User;
 use App\Services\LeaveService;
 use App\Services\SystemNotificationService;
 use App\Services\PdfDocument as Pdf;
+use App\Services\WorkforceAccess;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class LeaveController extends Controller
@@ -22,10 +24,6 @@ class LeaveController extends Controller
     {
     }
 
-    /**
-     * The signed-in user's own leave requests (e.g. HR's requests to the admin). HR's "My Leaves"
-     * page is the employee leave queue HR manages, which never lists HR's own requests.
-     */
     public function myLeaves(Request $request)
     {
         return $this->index($request, true);
@@ -33,6 +31,10 @@ class LeaveController extends Controller
 
     public function index(Request $request, bool $ownLeaves = false)
     {
+        if ($ownLeaves && WorkforceAccess::isHr(Auth::user())) {
+            return $this->personalReport($request);
+        }
+
         $ownLeaves = $ownLeaves || (\App\Services\WorkforceAccess::isAuthority(Auth::user()) && ! $this->isAdmin());
         $this->leaveService->ensureDefaultTypes();
         $policy = $this->leaveService->policy();
@@ -110,7 +112,9 @@ class LeaveController extends Controller
         $ownLeavesView = $ownLeaves;
         $policyNotice = $this->leaveService->policyNotice($policy);
         $authorityPendingCount = \App\Services\WorkforceAccess::isAdmin(Auth::user())
-            ? \App\Services\WorkforceAccess::records(Leave::whereNull('archived_at')->where('status', 'pending'), 'authority')->count()
+            ? Leave::whereNull('archived_at')->where('status', 'pending')
+                ->whereHas('user', fn ($userQuery) => \App\Services\WorkforceAccess::hrUsers($userQuery))
+                ->count()
             : 0;
 
         return view('admin.leaves.index', compact(
@@ -138,11 +142,15 @@ class LeaveController extends Controller
 
     public function create()
     {
+        if (WorkforceAccess::isHr(Auth::user())) {
+            return redirect()->route('leaves.mine', ['apply' => 1])->withFragment('apply-leave');
+        }
+
         $this->leaveService->ensureDefaultTypes();
         $policy = $this->leaveService->policy();
         $leaveTypes = $this->leaveService->leaveTypes();
-        $users = $this->employeeQuery()->get();
         $isPureAdmin = \App\Services\WorkforceAccess::isAdmin(Auth::user());
+        $users = $isPureAdmin ? $this->employeeQuery()->get() : collect();
         $selectedUser = $isPureAdmin ? null : Auth::user();
         $balance = $selectedUser ? $this->leaveService->ensureBalance($selectedUser) : null;
         $policyNotice = $this->leaveService->policyNotice($policy);
@@ -158,10 +166,16 @@ class LeaveController extends Controller
         $employee = $isPureAdmin && $request->filled('user_id')
             ? User::findOrFail($request->user_id)
             : $actor;
+        abort_if(
+            $request->input('staff_category') === 'authority' && $isPureAdmin && $request->filled('user_id') && ! \App\Services\WorkforceAccess::isHr($employee),
+            403,
+            'Only HR leaves can be managed in HR Leave.'
+        );
         \App\Services\TenantScope::authorizeCompany($employee->company_id);
 
         $type = LeaveType::where('is_active', true)->findOrFail($request->leave_type_id);
         $data = $request->validated();
+        $isHr = WorkforceAccess::isHr($actor);
         if (Schema::hasColumn('leaves', 'company_id')) {
             $data['company_id'] = $employee->company_id;
         }
@@ -183,6 +197,11 @@ class LeaveController extends Controller
         );
 
         if ($errors) {
+            if ($isHr) {
+                return redirect()->route('leaves.mine', ['apply' => 1])->withFragment('apply-leave')
+                    ->withErrors($errors)->withInput();
+            }
+
             return back()->withErrors($errors)->withInput();
         }
 
@@ -228,6 +247,11 @@ class LeaveController extends Controller
             );
         }
 
+        if ($isHr) {
+            return redirect()->route('leaves.mine', ['period' => 'day', 'date' => $leave->start_date->toDateString()])
+                ->with('success', 'Leave request sent to your company admin for review.');
+        }
+
         $destination = \App\Services\WorkforceAccess::isAuthority($actor) && ! $isPureAdmin ? 'leaves.mine' : (request()->input('staff_category') === 'authority' ? 'admin.authority-leaves' : 'leaves.index');
         return redirect()->route($destination)->with('success', 'Leave request submitted successfully.');
     }
@@ -235,7 +259,7 @@ class LeaveController extends Controller
     public function show(Leave $leave)
     {
         if ((int) $leave->user_id === (int) Auth::id()) {
-            // Everyone may read their own request (HR's leave is a higher-level record reviewed by the admin).
+            // Everyone may read their own request (HR's leave is reviewed by the company admin).
             \App\Services\TenantScope::authorizeCompany($leave->user?->company_id);
         } else {
             $this->authorizeLeaveAccess($leave);
@@ -322,12 +346,12 @@ class LeaveController extends Controller
 
         SystemNotificationService::notifyAdmins(
             'New Leave Apology Letter',
-            Auth::user()->name . ' submitted an apology letter for HR review.',
+            Auth::user()->name . ' submitted an apology letter for review.',
             route('leaves.apology-letters.show', $letter->id),
             ['employee_id' => Auth::id(), 'entity_type' => LeaveApologyLetter::class, 'entity_id' => $letter->id, 'type' => 'leave_apology_letter', 'icon' => 'fa-envelope-open-text']
         );
 
-        return redirect()->route('leaves.apology-letters.index')->with('success', 'Apology letter sent to HR successfully.');
+        return redirect()->route('leaves.apology-letters.index')->with('success', 'Apology letter submitted successfully.');
     }
 
     public function showApologyLetter(LeaveApologyLetter $letter)
@@ -507,7 +531,7 @@ class LeaveController extends Controller
 
         $employee = $this->isAdmin() && $request->filled('user_id') ? User::findOrFail($request->user_id) : $leave->user;
         \App\Services\TenantScope::authorizeCompany($employee->company_id);
-        abort_unless(\App\Services\WorkforceAccess::canAccessRecord(Auth::user(), $employee), 403);
+        abort_unless(\App\Services\WorkforceAccess::canManageEmployeeLeave(Auth::user(), $employee), 403);
         $type = LeaveType::findOrFail($request->leave_type_id);
         $data = $request->validated();
         $data['emergency_flag'] = $request->boolean('emergency_flag');
@@ -987,6 +1011,10 @@ class LeaveController extends Controller
 
     public function leaveReport(Request $request)
     {
+        if (WorkforceAccess::isHr(Auth::user())) {
+            return $this->personalReport($request);
+        }
+
         $users = $this->isAdmin() ? $this->employeeQuery()->get() : User::whereKey(Auth::id())->get();
         $query = Leave::with(['user', 'leaveType'])->whereNull('archived_at');
         $this->scopeRecordCategory($query);
@@ -1019,6 +1047,88 @@ class LeaveController extends Controller
         return view('admin.leaves.report', compact('users', 'leaves', 'summary'));
     }
 
+    private function personalReport(Request $request, bool $download = false)
+    {
+        $employee = Auth::user();
+        $this->selectedCompanyId($request);
+        $filters = $request->validate([
+            'period' => 'nullable|in:day,week,month',
+            'date' => 'nullable|date_format:Y-m-d',
+            'status' => 'nullable|in:pending,approved,rejected,unpaid',
+            'employee' => 'nullable|integer',
+            'user_id' => 'nullable|integer',
+            'format' => 'nullable|in:csv',
+        ]);
+        foreach (['employee', 'user_id'] as $key) {
+            abort_if(isset($filters[$key]) && (int) $filters[$key] !== (int) $employee->id, 403, 'You can only view your own leave requests.');
+        }
+
+        $today = now()->startOfDay();
+        $date = isset($filters['date']) ? Carbon::parse($filters['date'])->startOfDay() : $today;
+        $period = $filters['period'] ?? 'month';
+        [$start, $end, $previous, $next] = match ($period) {
+            'day' => [$date, $date, $date->copy()->subDay(), $date->copy()->addDay()],
+            'week' => [$date->copy()->startOfWeek(Carbon::MONDAY), $date->copy()->endOfWeek(Carbon::SUNDAY), $date->copy()->subWeek(), $date->copy()->addWeek()],
+            'month' => [$date->copy()->startOfMonth(), $date->copy()->endOfMonth(), $date->copy()->subMonthNoOverflow(), $date->copy()->addMonthNoOverflow()],
+        };
+        $query = $this->personalLeaveQuery();
+        $hasLegacyDate = $query->getModel()->getConnection()->getSchemaBuilder()->hasColumn('leaves', 'date');
+        $startColumn = $hasLegacyDate ? 'COALESCE(start_date, date)' : 'start_date';
+        $endColumn = $hasLegacyDate ? 'COALESCE(end_date, start_date, date)' : 'COALESCE(end_date, start_date)';
+        $query->whereDate(DB::raw($startColumn), '<=', $end)
+            ->whereDate(DB::raw($endColumn), '>=', $start);
+
+        $countQuery = clone $query;
+        $status = $filters['status'] ?? null;
+        if ($status === 'unpaid') {
+            $query->where('status', 'approved')->where('is_unpaid', true);
+        } elseif ($status) {
+            $query->where('status', $status);
+        }
+        $query->with('leaveType')->orderByRaw("$startColumn DESC")->orderByDesc('id');
+
+        if ($download || ($filters['format'] ?? null) === 'csv') {
+            return response()->streamDownload(function () use ($query) {
+                $output = fopen('php://output', 'w');
+                $safe = static fn ($value) => preg_match('/^\s*[=+@-]|^[\t\r\n]/u', (string) $value) ? "'" . $value : $value;
+                fputcsv($output, ['Leave type', 'Start date', 'End date', 'Request days', 'Status', 'Payment', 'Reason'], ',', '"', '');
+                foreach ($query->get() as $leave) {
+                    fputcsv($output, array_map($safe, [
+                        $leave->type_label ?: 'Leave request',
+                        $leave->start_date?->toDateString(),
+                        $leave->end_date?->toDateString(),
+                        $leave->total_days,
+                        ucfirst($leave->status ?? ''),
+                        $leave->status === 'approved' ? ($leave->is_unpaid ? 'Unpaid' : 'Paid') : '',
+                        $leave->reason,
+                    ]), ',', '"', '');
+                }
+                fclose($output);
+            }, "my-leave-{$period}-{$start->toDateString()}.csv", [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+                'Cache-Control' => 'private, no-store',
+            ]);
+        }
+
+        $counts = $countQuery->select('status')->selectRaw('count(*) as total')->groupBy('status')->pluck('total', 'status');
+        $leaves = $query->paginate(20)->appends(array_filter(['period' => $period, 'date' => $date->toDateString(), 'status' => $status]));
+        $canApplyForLeave = $employee->hasModulePermission('leaves-apply', 'create');
+        $showLeaveApplication = $canApplyForLeave && $request->boolean('apply');
+        $leaveTypes = $showLeaveApplication ? $this->leaveService->leaveTypes() : collect();
+        $leaveBalance = $showLeaveApplication ? LeaveBalance::where('user_id', $employee->id)
+            ->where('year', $this->leaveService->leaveYearDates($today)['year'])->first() : null;
+
+        return view('admin.leaves.personal', compact(
+            'employee', 'period', 'today', 'date', 'start', 'end', 'previous', 'next', 'counts', 'status', 'leaves',
+            'canApplyForLeave', 'showLeaveApplication', 'leaveTypes', 'leaveBalance',
+        ));
+    }
+
+    private function personalLeaveQuery()
+    {
+        return Leave::where('user_id', Auth::id())->whereNull('archived_at');
+    }
+
     public function calendar()
     {
         $this->leaveService->ensureDefaultTypes();
@@ -1031,10 +1141,12 @@ class LeaveController extends Controller
 
     public function calendarData(Request $request)
     {
-        $query = Leave::with(['user', 'leaveType'])->whereNull('archived_at');
-        $this->scopeRecordCategory($query);
+        $query = $this->scopeRecordCategory(Leave::whereNull('archived_at'))
+            ->with(['user', 'leaveType']);
         if (! $this->isAdmin()) {
             $query->where('user_id', Auth::id());
+        } elseif (\App\Services\WorkforceAccess::isHr(Auth::user())) {
+            $query->whereHas('user', fn ($user) => \App\Services\WorkforceAccess::attendanceEmployees($user));
         } elseif ($companyId = $this->selectedCompanyId($request)) {
             $query->where(function ($q) use ($companyId) {
                 $q->whereHas('user', fn ($userQuery) => $userQuery->where('company_id', $companyId))
@@ -1078,8 +1190,8 @@ class LeaveController extends Controller
                     'duration' => $leave->half_day_flag ? 'Half Day' : ($leave->duration ?: 'Full Day'),
                     'reason' => $leave->reason,
                     'payment' => $leave->is_unpaid ? 'Unpaid' : 'Paid',
-                    'editUrl' => route('leaves.edit', $leave->id),
                     'showUrl' => route('leaves.show', $leave->id),
+                    'editUrl' => route('leaves.edit', $leave->id),
                 ],
             ];
         }));
@@ -1096,13 +1208,14 @@ class LeaveController extends Controller
 
     private function scopeRecordCategory($query)
     {
-        if ($this->isAdmin()) \App\Services\WorkforceAccess::records($query, request()->input('staff_category') === 'authority' ? 'authority' : 'employee');
-        else {
+        if ($this->isAdmin()) {
+            if (request()->input('staff_category') === 'authority') {
+                $query->whereHas('user', fn ($userQuery) => \App\Services\WorkforceAccess::hrUsers($userQuery));
+            } else {
+                $query->whereHas('user', fn ($userQuery) => \App\Services\WorkforceAccess::attendanceEmployees($userQuery));
+            }
+        } else {
             $query->where('user_id', Auth::id());
-            \App\Services\WorkforceAccess::records($query, 'employee');
-        }
-        if (\App\Services\WorkforceAccess::isHr(Auth::user())) {
-            $query->whereHas('user', fn ($users) => \App\Services\WorkforceAccess::users($users, 'employee'));
         }
         return $query;
     }
@@ -1114,20 +1227,21 @@ class LeaveController extends Controller
 
     private function ensureAdmin(): void
     {
-        abort_if(! $this->isAdmin(), 403);
-        abort_if(! \App\Services\WorkforceAccess::isAdmin(Auth::user()) && request()->input('staff_category') === 'authority', 403);
+        abort_unless($this->isAdmin(), 403);
     }
 
     private function employeeQuery()
     {
         $companyId = $this->selectedCompanyId(request());
 
-        $query = \App\Services\WorkforceAccess::usersWithHistory(User::with(['employeeDetail.department', 'employeeDetail.designation', 'companyStaffRole']),
-                request()->input('staff_category') === 'authority' ? 'authority' : 'employee', 'leaves')
+        $base = User::with(['employeeDetail.department', 'employeeDetail.designation', 'companyStaffRole']);
+        $query = request()->input('staff_category') === 'authority'
+            ? \App\Services\WorkforceAccess::hrUsers($base)
+            : \App\Services\WorkforceAccess::attendanceEmployees($base);
+
+        return $query
             ->when($companyId, fn ($query) => $query->where('company_id', $companyId))
             ->orderBy('name');
-        if (\App\Services\WorkforceAccess::isHr(Auth::user())) \App\Services\WorkforceAccess::users($query, 'employee');
-        return $query;
     }
 
     private function selectedCompanyId(Request $request): ?int
@@ -1139,9 +1253,12 @@ class LeaveController extends Controller
     private function authorizeLeaveAccess(Leave $leave): void
     {
         \App\Services\TenantScope::authorizeCompany($leave->user?->company_id);
-        abort_unless($leave->user && \App\Services\WorkforceAccess::canAccessRecord(Auth::user(), $leave->user, $leave->staff_category), 403, 'Only the company admin may access higher-level staff records.');
         if ($this->isAdmin()) {
-            // Admins manage both queues; HR manages employee records within the company.
+            abort_unless(
+                $leave->user && \App\Services\WorkforceAccess::canManageEmployeeLeave(Auth::user(), $leave->user),
+                403,
+                'Only the company admin may manage HR leave records.'
+            );
             $leaveCompanyId = $leave->company_id ?? $leave->user?->company_id;
             if ($leaveCompanyId) {
                 \App\Services\TenantScope::authorizeCompany($leaveCompanyId);
@@ -1220,10 +1337,8 @@ TEXT;
 
         if (! $this->isAdmin()) {
             $query->where('user_id', Auth::id());
-        }
-        if (\App\Services\WorkforceAccess::isHr(Auth::user())) {
-            $query->whereHas('user', fn ($users) => \App\Services\WorkforceAccess::users($users, 'employee'));
-            $query->where(fn ($letters) => $letters->whereNull('leave_id')->orWhereHas('leave', fn ($leaves) => \App\Services\WorkforceAccess::records($leaves, 'employee')));
+        } elseif (\App\Services\WorkforceAccess::isHr(Auth::user())) {
+            $query->whereHas('user', fn ($user) => \App\Services\WorkforceAccess::attendanceEmployees($user));
         }
 
         return $query;
@@ -1232,11 +1347,14 @@ TEXT;
     private function authorizeApologyLetterAccess(LeaveApologyLetter $letter): void
     {
         \App\Services\TenantScope::authorizeCompany($letter->user?->company_id);
-        abort_unless($letter->user && \App\Services\WorkforceAccess::canAccessRecord(Auth::user(), $letter->user, $letter->leave?->staff_category), 403);
+        if ((int) $letter->user_id === (int) Auth::id()) {
+            return;
+        }
         if ($this->isAdmin()) {
+            abort_unless($letter->user && \App\Services\WorkforceAccess::canManageEmployeeLeave(Auth::user(), $letter->user), 403);
             return;
         }
 
-        abort_if((int) $letter->user_id !== (int) Auth::id(), 403, 'Unauthorized access to apology letter.');
+        abort(403, 'Unauthorized access to apology letter.');
     }
 }

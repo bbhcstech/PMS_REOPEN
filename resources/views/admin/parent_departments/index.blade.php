@@ -291,19 +291,6 @@
                                             <i class="fas fa-box-archive"></i> Archive Department
                                         </button>
                                     </li>
-                                    @if(auth()->user()?->hasModulePermission('department-parent', 'delete'))
-                                    <li>
-                                        {{-- Permanent delete (Archive above keeps it restorable). Refused while sub-departments or employees are linked. --}}
-                                        <form method="POST" action="{{ \App\Support\WorkforceSettings::route('parent-departments.delete-permanent', $dpt->id) }}"
-                                              onsubmit="return confirm('Permanently delete &quot;{{ addslashes($dpt->dpt_name) }}&quot;? This cannot be undone. Use Archive instead if you may need it again.');">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="dropdown-item text-danger">
-                                                <i class="fas fa-trash-alt"></i> Delete Department
-                                            </button>
-                                        </form>
-                                    </li>
-                                    @endif
                                 </ul>
                             </div>
                             <form action="{{ \App\Support\WorkforceSettings::route('parent-departments.destroy', $dpt) }}"
@@ -1439,27 +1426,8 @@
 
     /* Archive button loading state */
     #parentDepartmentPage .delete-btn.loading {
-        position: relative;
-        color: transparent !important;
         pointer-events: none;
-    }
-
-    #parentDepartmentPage .delete-btn.loading::after {
-        content: '';
-        position: absolute;
-        width: 16px;
-        height: 16px;
-        top: 50%;
-        left: 50%;
-        margin: -8px 0 0 -8px;
-        border: 2px solid #dc2626;
-        border-top-color: transparent;
-        border-radius: 50%;
-        animation: pdSpin 0.7s linear infinite;
-    }
-
-    @keyframes pdSpin {
-        to { transform: rotate(360deg); }
+        opacity: 0.6;
     }
 
     /* Responsive */
@@ -1744,7 +1712,6 @@ $(document).ready(function() {
         }
 
         const originalHtml = deleteBtn.html();
-        deleteBtn.html('<i class="fas fa-spinner fa-spin"></i>');
         deleteBtn.prop('disabled', true);
         deleteBtn.addClass('loading');
 
@@ -1811,7 +1778,7 @@ $(document).ready(function() {
         const deleteBtn = $(this);
         const originalText = deleteBtn.html();
 
-        deleteBtn.html('<i class="fas fa-spinner fa-spin me-1"></i> Archiving...');
+        deleteBtn.text('Archiving...');
         deleteBtn.prop('disabled', true);
 
         $.ajax({

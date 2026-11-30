@@ -19,7 +19,7 @@ $items = [
     ['departments', 'Department', 'hr', null],
     ['department-parent', 'Parent Department', 'departments', 'parent-departments.index', true],
     ['department-sub', 'Sub Department', 'departments', 'departments.index', true],
-    ['higher-level-attendance', 'Higher-level attendance', 'hr', 'admin.authority-attendance', true, 'attendance'],
+    ['higher-level-attendance', 'HR Attendance', 'hr', 'admin.authority-attendance', true, 'attendance'],
     ['higher-level-leaves', 'Higher-level leaves', 'hr', 'admin.authority-leaves', true, 'leaves'],
     ['attendance', 'Attendance', 'hr', 'attendance.index'],
     ['leaves', 'My Leaves', 'hr', 'leaves.index'],
@@ -96,6 +96,7 @@ $modules['payroll-processing']['route_names'] = [
 $modules['payroll-history']['route_names'] = ['payroll.history'];
 $modules['leaves-apply']['route_names'] = ['leaves.store'];
 $modules['leaves']['route_names'] = ['leaves.mine'];
+$modules['attendance']['route_names'] = ['attendance.hr'];
 $modules['department-parent']['route_prefixes'] = ['parent-departments', 'admin.settings.parent-departments'];
 $modules['department-sub']['route_prefixes'] = ['departments', 'admin.settings.departments'];
 $modules['designations']['route_prefixes'] = ['designations', 'admin.settings.designations'];
@@ -112,6 +113,8 @@ $modules['my-documents']['route_prefixes'] = ['my-documents'];
 $modules['my-payslips']['route_prefixes'] = ['my-payslips'];
 $modules['events']['route_prefixes'] = ['events'];
 $modules['community']['route_prefixes'] = ['community'];
+$modules['employees']['route_prefixes'] = ['employees'];
+$modules['employees']['view_routes'] = ['employees.onboarding.index', 'employees.onboarding.review', 'employees.onboarding.document', 'employees.invitations.copy-link'];
 $modules['recruitment']['route_prefixes'] = ['recruitment'];
 // GET routes that only need "view" even though their name says download/export
 // (e.g. the job requirement PDF that staff download to share for referrals).

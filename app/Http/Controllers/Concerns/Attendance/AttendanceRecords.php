@@ -58,6 +58,11 @@ trait AttendanceRecords
         ]);
 
         $attendanceEmployee = User::find($data['user_id']);
+        abort_if(
+            $attendanceEmployee && \App\Services\WorkforceAccess::isHr($attendanceEmployee) && ! \App\Services\WorkforceAccess::isAdmin($user),
+            403,
+            'Only your company admin may override HR attendance.'
+        );
         $attendancePayload = [
             'status' => $data['status'],
             'clock_in' => $data['clock_in'] ? Carbon::createFromFormat('H:i', $data['clock_in'])->format('H:i:s') : null,
@@ -90,10 +95,15 @@ trait AttendanceRecords
         }
 
         $departments = Department::get();
-        $users = \App\Models\User::where('company_id', $user->company_id)
-            ->whereRaw('LOWER(COALESCE(role, ?)) <> ?', ['', 'client'])->whereNull('archived_at')->orderBy('name')->get();
-        $category = $request->input('staff_category') === 'authority' ? 'authority' : 'employee';
-        $users = $users->filter(fn ($employee) => \App\Services\WorkforceAccess::isAuthority($employee) === ($category === 'authority'));
+        $usersQuery = \App\Models\User::where('company_id', $user->company_id)
+            ->whereNull('archived_at')
+            ->orderBy('name');
+        if ($request->input('staff_category') === 'authority') {
+            \App\Services\WorkforceAccess::hrUsers($usersQuery);
+        } else {
+            \App\Services\WorkforceAccess::attendanceEmployees($usersQuery);
+        }
+        $users = $usersQuery->get();
         $request->validate(['date' => 'nullable|date_format:Y-m-d', 'user_id' => 'nullable|integer']);
         abort_if($request->filled('user_id') && ! $users->contains('id', $request->integer('user_id')), 403);
         $year = now()->format('Y');
@@ -122,9 +132,13 @@ trait AttendanceRecords
         if (!is_array($userIds)) $userIds = [$userIds];
         $request->merge(['user_id' => $userIds]);
 
-        abort_if(\App\Services\WorkforceAccess::isHr($user)
-            && collect($userIds)->contains(fn ($id) => (int) $id === (int) $user->id),
-            403, 'Only your company admin may add or overwrite your attendance. Use dashboard clock-in and clock-out for your daily attendance.');
+        $targetUsers = User::whereIn('id', $userIds)->get();
+        abort_if(
+            ! \App\Services\WorkforceAccess::isAdmin($user)
+            && $targetUsers->contains(fn ($target) => \App\Services\WorkforceAccess::isHr($target)),
+            403,
+            'Only your company admin may add or overwrite HR attendance. Use dashboard clock-in and clock-out for daily attendance.'
+        );
 
         $canManageAll = $this->canManageAttendance($user) || $this->isAdminUser($user);
         $isSelf = count($userIds) === 1 && (int) reset($userIds) === (int) $user->id;
@@ -350,8 +364,7 @@ trait AttendanceRecords
                 return response('<div class="alert alert-danger">You cannot access this attendance record.</div>', 403);
             }
 
-            // Double-check permission
-            if ($user->role === 'employee' && $attendance->user_id != $user->id) {
+            if (($user->role === 'employee' || \App\Services\WorkforceAccess::isHr($user)) && (int) $attendance->user_id !== (int) $user->id) {
                 return response('<div class="alert alert-danger">You can only view your own attendance details.</div>', 403);
             }
 
@@ -619,7 +632,11 @@ trait AttendanceRecords
 
         $query = Attendance::with('user.employeeDetail.designation')
             ->whereNotNull('archived_at');
-        \App\Services\WorkforceAccess::records($query, $request->input('staff_category') === 'authority' ? 'authority' : 'employee');
+        if ($request->input('staff_category') === 'authority') {
+            $query->whereHas('user', fn ($userQuery) => \App\Services\WorkforceAccess::hrUsers($userQuery));
+        } else {
+            $query->whereHas('user', fn ($userQuery) => \App\Services\WorkforceAccess::attendanceEmployees($userQuery));
+        }
 
         if ($request->filled('search')) {
             $search = $request->search;

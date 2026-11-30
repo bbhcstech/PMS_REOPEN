@@ -281,20 +281,20 @@
 
 
             @php
-                $isHrSidebarUser = strtolower((string)(auth()->user()?->role ?? '')) === 'hr';
+                $isHrSidebarUser = \App\Services\WorkforceAccess::isHr(auth()->user());
             @endphp
 
-            @if(in_array(strtolower((string) auth()->user()?->role), ['hr', 'manager'], true))
+            @if($isHrSidebarUser || auth()->user()?->normalizedRole() === 'manager')
                 @if($canSeeModule('attendance'))
-                <li class="menu-item {{ request()->routeIs('attendance.index') && request('view') === 'personal' ? 'active' : '' }}">
-                    <a href="{{ route('attendance.index', ['view' => 'personal']) }}" class="menu-link">
+                <li class="menu-item {{ (request()->routeIs('attendance.index') && ($isHrSidebarUser || request('view') === 'personal')) || ($isHrSidebarUser && request()->routeIs('attendance.hr', 'attendance.report', 'attendance.employee.index', 'admin.authority-attendance')) ? 'active' : '' }}">
+                    <a href="{{ $isHrSidebarUser ? route('attendance.hr') : route('attendance.index', ['view' => 'personal']) }}" class="menu-link" data-sidebar-key="attendance">
                         <i class="menu-icon tf-icons bx bx-calendar-check"></i><div>My Attendance</div>
                     </a>
                 </li>
                 @endif
                 @if($canSeeModule('leaves'))
-                <li class="menu-item {{ request()->routeIs('leaves.mine') ? 'active' : '' }}">
-                    <a href="{{ route('leaves.mine') }}" class="menu-link">
+                <li class="menu-item {{ request()->routeIs('leaves.mine') || ($isHrSidebarUser && request()->routeIs('leaves.report', 'admin.leave.report')) ? 'active' : '' }}">
+                    <a href="{{ route('leaves.mine') }}" class="menu-link" @if($isHrSidebarUser) data-sidebar-key="leaves" @endif>
                         <i class="menu-icon tf-icons bx bx-user-check"></i><div>My Leave Requests</div>
                     </a>
                 </li>
@@ -303,6 +303,14 @@
 
             @if($isHrSidebarUser)
                 {{-- HR Role: Show all HR features directly as top-level sidebar items without outer HR dropdown wrapper --}}
+                @if($canSeeModule('leaves'))
+                    <li class="menu-item {{ (request()->routeIs('leaves.index') || request()->routeIs('leaves.show') || request()->routeIs('leaves.calendar') || request()->routeIs('leaves.archive') || request()->routeIs('leaves.apology-letters.*')) ? 'active' : '' }}">
+                        <a href="{{ route('leaves.index') }}" class="menu-link" data-sidebar-key="leaves">
+                            <i class="menu-icon tf-icons bx bx-calendar-x"></i>
+                            <div class="text-truncate">Employee Leaves</div>
+                        </a>
+                    </li>
+                @endif
                 @if($canSeeModule('employees'))
                     <li class="menu-item {{ request()->routeIs('employees.*') ? 'active' : '' }}">
                         <a href="{{ route('employees.index') }}" class="menu-link" data-sidebar-key="employees">
@@ -362,34 +370,6 @@
                             @endif
                         </ul>
                     </li>
-                @endif
-
-                @if($canSeeModule('attendance') && (!\App\Services\WorkforceAccess::isAuthority(auth()->user()) || \App\Services\WorkforceAccess::canManageLeaves(auth()->user())))
-                    <li class="menu-item {{ (request()->routeIs('attendance.*') && !request()->routeIs('attendance.report')) ? 'active' : '' }}">
-                        <a href="{{ route('attendance.index') }}" class="menu-link" data-sidebar-key="attendance">
-                            <i class="menu-icon tf-icons bx bx-calendar-check"></i>
-                            <div class="text-truncate" data-i18n="Without menu">Attendance</div>
-                        </a>
-                    </li>
-                @endif
-
-                @if($canSeeModule('leaves'))
-                    @if(!\App\Services\WorkforceAccess::isAuthority(auth()->user()) || \App\Services\WorkforceAccess::canManageLeaves(auth()->user()))
-<li class="menu-item {{ (request()->routeIs('leaves.index') || request()->routeIs('leaves.show') || request()->routeIs('leaves.calendar') || request()->routeIs('leaves.archive') || request()->routeIs('leaves.apology-letters.*')) ? 'active' : '' }}">
-                        <a href="{{ route('leaves.index') }}" class="menu-link" data-sidebar-key="leaves">
-                            <i class="menu-icon tf-icons bx bx-calendar-x"></i>
-                            <div class="text-truncate" data-i18n="Without navbar">My Leaves</div>
-                        </a>
-                    </li>
-@endif
-                    @if($canSeeModule('leaves-apply'))
-                    <li class="menu-item {{ request()->routeIs('leaves.create') ? 'active' : '' }}">
-                        <a href="{{ route('leaves.create') }}" class="menu-link" data-sidebar-key="leaves-apply">
-                            <i class="menu-icon tf-icons bx bx-calendar-plus"></i>
-                            <div class="text-truncate">Apply Leave</div>
-                        </a>
-                    </li>
-                    @endif
                 @endif
 
                 @if($canSeeModule('holidays'))
@@ -522,11 +502,11 @@
                     @if(!\App\Services\WorkforceAccess::isAuthority(auth()->user()) || \App\Services\WorkforceAccess::canManageLeaves(auth()->user()))
 <li class="menu-item {{ (request()->routeIs('leaves.index') || request()->routeIs('leaves.show') || request()->routeIs('leaves.calendar') || request()->routeIs('leaves.archive') || request()->routeIs('leaves.apology-letters.*')) ? 'active' : '' }}">
                     <a href="{{ route('leaves.index') }}" class="menu-link" data-sidebar-key="leaves">
-                        <div class="text-truncate" data-i18n="Without navbar">My Leaves</div>
+                        <div class="text-truncate" data-i18n="Without navbar">{{ \App\Services\WorkforceAccess::canManageLeaves(auth()->user()) ? 'Employee Leaves' : 'My Leaves' }}</div>
                     </a>
                     </li>
 @endif
-                    @if($canSeeModule('leaves-apply'))
+                    @if($canSeeModule('leaves-apply') && !\App\Services\WorkforceAccess::isAdmin(auth()->user()))
                     <li class="menu-item {{ request()->routeIs('leaves.create') ? 'active' : '' }}">
                     <a href="{{ route('leaves.create') }}" class="menu-link" data-sidebar-key="leaves-apply">
                         <div class="text-truncate">Apply Leave</div>

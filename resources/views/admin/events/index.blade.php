@@ -1126,40 +1126,6 @@
         font-weight: 600 !important;
     }
 
-    #pms-events-page .pms-events-switcher {
-        display: inline-flex !important;
-        align-items: center !important;
-        gap: 4px !important;
-        padding: 4px !important;
-        background: #f1f5f9 !important;
-        border: 1px solid #e2e8f0 !important;
-        border-radius: 12px !important;
-    }
-
-    #pms-events-page .pms-events-switcher .btn {
-        height: 32px !important;
-        padding: 0 12px !important;
-        border-radius: 8px !important;
-        border: none !important;
-        background: transparent !important;
-        color: #475569 !important;
-        font-size: 0.8rem !important;
-        font-weight: 600 !important;
-        box-shadow: none !important;
-    }
-
-    #pms-events-page .pms-events-switcher .btn.active {
-        background: #2563eb !important;
-        color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-        box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25) !important;
-    }
-
-    #pms-events-page .pms-events-switcher .btn.active i {
-        color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-    }
-
     #pms-events-page .event-card,
     #pms-events-page .gallery-card,
     #pms-events-page #eventCalendar,
@@ -1177,24 +1143,6 @@
         align-items: center !important;
         justify-content: center !important;
         text-align: center !important;
-    }
-
-    #pms-events-page .event-empty-icon {
-        width: 58px !important;
-        height: 58px !important;
-        border-radius: 16px !important;
-        background: #eff6ff !important;
-        border: 1px solid #dbeafe !important;
-        color: #2563eb !important;
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        margin: 0 auto 16px !important;
-    }
-
-    #pms-events-page .event-empty-icon i {
-        color: #2563eb !important;
-        font-size: 1.45rem !important;
     }
 
     .events-section .form-section-title {
@@ -1215,17 +1163,15 @@
 @endpush
 
 @section('content')
-<div id="pms-events-page" class="events-section pms-events-page">
+<div id="events-page" class="container-xxl flex-grow-1 container-p-y events-section">
 
     {{-- HEADER BLOCK --}}
-    <div class="pms-events-topbar">
-        <div class="pms-events-title-wrap">
-            <div class="pms-events-title-icon" aria-hidden="true">
-                <i class="bx bx-calendar-event"></i>
-            </div>
+    <header class="events-hero">
+        <div class="events-heading">
+            <span class="events-heading-icon" aria-hidden="true"><i class="bx bx-calendar-event"></i></span>
             <div>
-                <h4 class="pms-events-title">Events &amp; Memories</h4>
-                <p class="pms-events-sub">Company events, activities, and photo archive</p>
+                <h1>Events &amp; Memories</h1>
+                <p>Company activities, schedules, and photo memories.</p>
             </div>
         </div>
         @if($canManage)
@@ -1259,61 +1205,22 @@
     @endif
 
     {{-- KPI SUMMARY CARDS --}}
-    <div class="row g-3 mb-4">
-        <div class="col-sm-6 col-lg-3">
-            <div class="card kpi-card p-3">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <span class="pms-kpi-label d-block">Total Events</span>
-                        <h3 class="fw-bold mb-0 mt-1">{{ number_format($totalEvents) }}</h3>
-                    </div>
-                    <div class="kpi-icon-box bg-label-primary text-primary">
-                        <i class="bx bx-calendar-event"></i>
-                    </div>
-                </div>
-            </div>
+    <dl class="events-kpis" aria-label="Event totals">
+        <div class="kpi-card">
+            <dt>Total Events</dt>
+            <dd>{{ number_format($totalEvents) }} <span class="kpi-icon-box" aria-hidden="true"><i class="bx bx-calendar-event"></i></span></dd>
         </div>
-
-        <div class="col-sm-6 col-lg-3">
-            <div class="card kpi-card p-3">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <span class="pms-kpi-label d-block">Upcoming Events</span>
-                        <h3 class="fw-bold mb-0 mt-1">{{ number_format($upcomingEvents) }}</h3>
-                    </div>
-                    <div class="kpi-icon-box bg-label-success text-success">
-                        <i class="bx bx-time-five"></i>
-                    </div>
-                </div>
-            </div>
+        <div class="kpi-card event-kpi-upcoming">
+            <dt>Upcoming Events</dt>
+            <dd>{{ number_format($upcomingEvents) }} <span class="kpi-icon-box" aria-hidden="true"><i class="bx bx-time-five"></i></span></dd>
         </div>
-
-        <div class="col-sm-6 col-lg-3">
-            <div class="card kpi-card p-3">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <span class="pms-kpi-label d-block">Today's Events</span>
-                        <h3 class="fw-bold mb-0 mt-1">{{ number_format($todayEvents) }}</h3>
-                    </div>
-                    <div class="kpi-icon-box bg-label-warning text-warning">
-                        <i class="bx bx-calendar-check"></i>
-                    </div>
-                </div>
-            </div>
+        <div class="kpi-card event-kpi-today">
+            <dt>Today's Events</dt>
+            <dd>{{ number_format($todayEvents) }} <span class="kpi-icon-box" aria-hidden="true"><i class="bx bx-calendar-check"></i></span></dd>
         </div>
-
-        <div class="col-sm-6 col-lg-3">
-            <div class="card kpi-card p-3">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <span class="pms-kpi-label d-block">Past Events</span>
-                        <h3 class="fw-bold mb-0 mt-1">{{ number_format($pastEvents) }}</h3>
-                    </div>
-                    <div class="kpi-icon-box bg-label-secondary text-secondary">
-                        <i class="bx bx-history"></i>
-                    </div>
-                </div>
-            </div>
+        <div class="kpi-card event-kpi-past">
+            <dt>Past Events</dt>
+            <dd>{{ number_format($pastEvents) }} <span class="kpi-icon-box" aria-hidden="true"><i class="bx bx-history"></i></span></dd>
         </div>
     </div>
 
@@ -1325,14 +1232,14 @@
                     {{-- Search Input --}}
                     <div class="filter-search-box">
                         <div class="input-group">
-                            <span class="input-group-text border-end-0"><i class="bx bx-search"></i></span>
-                            <input type="text" name="search" class="form-control border-start-0" placeholder="Search title, desc, location..." value="{{ request('search') }}">
+                            <span class="input-group-text bg-light border-end-0" aria-hidden="true"><i class="bx bx-search"></i></span>
+                            <input type="text" name="search" class="form-control border-start-0 bg-light" aria-label="Search events" placeholder="Search events" value="{{ request('search') }}">
                         </div>
                     </div>
 
                     {{-- Event Type Filter --}}
                     <div class="filter-select-box">
-                        <select name="event_type" class="form-select">
+                        <select name="event_type" class="form-select bg-light" aria-label="Event type">
                             <option value="all">All Types</option>
                             @foreach($eventTypes as $type)
                                 <option value="{{ $type }}" {{ request('event_type') == $type ? 'selected' : '' }}>{{ $type }}</option>
@@ -1342,7 +1249,7 @@
 
                     {{-- Status Filter --}}
                     <div class="filter-select-box">
-                        <select name="status" class="form-select">
+                        <select name="status" class="form-select bg-light" aria-label="Event status">
                             <option value="all">All Statuses</option>
                             <option value="published" {{ request('status') == 'published' ? 'selected' : '' }}>Published</option>
                             @if($canManage)
@@ -1355,7 +1262,7 @@
 
                     {{-- Time Filter --}}
                     <div class="filter-select-box">
-                        <select name="time_filter" class="form-select">
+                        <select name="time_filter" class="form-select bg-light" aria-label="Event date range">
                             <option value="">All Time</option>
                             <option value="upcoming" {{ request('time_filter') == 'upcoming' ? 'selected' : '' }}>Upcoming</option>
                             <option value="today" {{ request('time_filter') == 'today' ? 'selected' : '' }}>Today</option>
@@ -1364,14 +1271,13 @@
                     </div>
 
                     {{-- Filter Action Buttons --}}
-                    <div class="d-flex align-items-center gap-2 flex-wrap ms-auto">
-                        <button type="submit" class="btn pms-events-btn-primary filter-btn-nowrap">
+                    <div class="events-filter-actions">
+                        <button type="submit" class="btn btn-primary filter-btn-nowrap">
                             <i class="bx bx-filter-alt"></i> Apply
                         </button>
-                        <a href="{{ route('events.index') }}" class="btn pms-events-btn-reset filter-btn-nowrap">
+                        <a href="{{ route('events.index') }}" class="btn btn-outline-secondary filter-btn-nowrap">
                             <i class="bx bx-reset"></i> Reset
                         </a>
-
                     </div>
                 </div>
                 <div class="pms-events-switcher filter-btn-group events-view-switcher" role="group" aria-label="Event view">
@@ -1537,16 +1443,16 @@
             </div>
         @else
             {{-- EMPTY STATE --}}
-            <div class="card pms-events-empty-card my-4">
-                <div class="event-empty-icon">
+            <div class="card pms-events-empty-card events-empty">
+                <div class="events-empty-icon" aria-hidden="true">
                     <i class="bx bx-calendar-event"></i>
                 </div>
-                <h5 class="fw-bold text-dark mb-1">No upcoming events</h5>
-                <p class="text-muted small mb-4">Company events and activities will appear here.</p>
+                <h2>No upcoming events</h2>
+                <p>Company events and activities will appear here.</p>
                 @if($canManage)
                     <div>
-                        <button type="button" class="btn pms-events-btn-primary" onclick="openCreateModal()">
-                            <i class="bx bx-plus"></i> Create Event
+                        <button type="button" class="btn btn-primary events-primary-button" onclick="openCreateModal()">
+                            <i class="bx bx-plus" aria-hidden="true"></i> Create Event
                         </button>
                     </div>
                 @endif
@@ -1594,7 +1500,7 @@
 
                             @if($event->photos_count > 0)
                                 <span class="gallery-overlay-count">
-                                    <i class="bx bx-camera me-1"></i> {{ $event->photos_count }} {{ Str::plural('Photo', $event->photos_count) }}
+                                    <i class="bx bx-camera" aria-hidden="true"></i> {{ $event->photos_count }} {{ Str::plural('Photo', $event->photos_count) }}
                                 </span>
                             @else
                                 <span class="gallery-overlay-count bg-dark">
@@ -1633,12 +1539,12 @@
                 @endforeach
             </div>
         @else
-            <div class="card pms-events-empty-card my-4">
-                <div class="event-empty-icon">
+            <div class="card pms-events-empty-card events-empty">
+                <div class="events-empty-icon" aria-hidden="true">
                     <i class="bx bx-images"></i>
                 </div>
-                <h5 class="fw-bold text-dark mb-1">No Event Memories</h5>
-                <p class="text-muted small mb-4">No event photo memories have been created yet.</p>
+                <h3>No Event Memories</h3>
+                <p>No event photo memories have been created yet.</p>
                 @if($canManage)
                     <div>
                         <button type="button" class="btn pms-events-btn-primary" onclick="openCreateModal()">
@@ -1818,10 +1724,8 @@
                 </button>
             </div>
             <div class="modal-body p-4" id="detailModalBody">
-                <div class="text-center py-5">
-                    <div class="spinner-border text-primary" role="status">
-                        <span class="visually-hidden">Loading...</span>
-                    </div>
+                <div class="text-center py-5 text-muted">
+                    Loading...
                 </div>
             </div>
         </div>
@@ -2298,7 +2202,7 @@
     function showEventDetails(id) {
         const modalEl = document.getElementById('eventDetailsModal');
         const modalBody = document.getElementById('detailModalBody');
-        modalBody.innerHTML = `<div class="text-center py-5"><div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div></div>`;
+        modalBody.innerHTML = `<div class="text-center py-5 text-muted">Loading...</div>`;
 
         let modal = bootstrap.Modal.getInstance(modalEl);
         if (!modal) {

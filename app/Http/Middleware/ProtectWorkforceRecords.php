@@ -21,14 +21,16 @@ class ProtectWorkforceRecords
             $isAdmin = WorkforceAccess::isAdmin($actor);
             $isHr = WorkforceAccess::isHr($actor);
             $action = $route->getActionMethod();
+            $hrReport = $isHr && $attendance
+                && in_array($action, ['hrAttendance', 'index', 'employeeIndex', 'attendanceReport', 'authorityIndex'], true);
             if (($attendance || $leave) && ! $isAdmin) {
-                abort_if($request->input('staff_category') === 'authority', 403, 'Higher-level staff records are managed only by the company admin.');
+                abort_if(! $hrReport && $request->input('staff_category') === 'authority', 403, 'Higher-level staff records are managed only by the company admin.');
                 if (WorkforceAccess::isAuthority($actor) && ! $isHr) {
                     $allowed = $leave ? ['create', 'store', 'index', 'myLeaves', 'show'] : ['index', 'employeeIndex', 'clockIn', 'showAttendanceDetails', 'photo'];
                     abort_unless(in_array($action, $allowed, true), 403, 'Your leave and attendance records are managed only by the company admin.');
                 }
                 if ($leave && $isHr) {
-                    abort_if(in_array($action, ['updatePolicy', 'storeLeaveType', 'resetEmployeeLeaves'], true), 403, 'Only the company admin may change leave policy or balances.');
+                    abort_if(in_array($action, ['authorityIndex', 'updatePolicy', 'storeLeaveType', 'resetEmployeeLeaves', 'archiveAll'], true), 403, 'Only the company admin may perform this leave management action.');
                     $ids = [];
                     foreach (['leave', 'id'] as $parameter) {
                         $value = $route->parameter($parameter);
@@ -39,24 +41,32 @@ class ProtectWorkforceRecords
                     if (in_array($action, ['bulkArchive', 'bulkAction', 'bulkDelete'], true)) {
                         $ids = array_merge($ids, (array) $request->input('ids', []));
                     }
-                    if (! str_contains(strtolower($action), 'apology')) {
+                    if ($ids && ! str_contains(strtolower($action), 'apology')) {
                         foreach (\App\Models\Leave::with('user')->whereIn('id', $ids)->get() as $record) {
-                            // HR may open (read only) the leave they requested themselves; the admin reviews it.
-                            $ownRequestView = $action === 'show' && (int) $record->user_id === (int) $actor->id;
-                            abort_unless($record->user && ($ownRequestView || WorkforceAccess::canAccessRecord($actor, $record->user, $record->staff_category)), 403, 'Only the company admin may access higher-level staff leave.');
+                            $ownReadOnly = in_array($action, ['show', 'downloadApologySample'], true) && (int) $record->user_id === (int) $actor->id;
+                            abort_unless(
+                                $record->user && ($ownReadOnly || WorkforceAccess::canManageEmployeeLeave($actor, $record->user)),
+                                403,
+                                'Only the company admin may manage HR leave records.'
+                            );
                         }
                     }
                 }
             }
-            if ($request->routeIs('admin.authority-attendance', 'admin.authority-leaves')) {
-                abort_unless(WorkforceAccess::isAdmin($actor), 403);
+            if ($request->routeIs('admin.authority-leaves') || ($request->routeIs('admin.authority-attendance') && ! $hrReport)) {
+                abort_unless($isAdmin, 403);
             }
-            if ($attendance && ! WorkforceAccess::isAdmin($actor)) {
-                $action = $route->getActionMethod();
-                abort_unless(in_array($action, ['index', 'employeeIndex', 'clockIn', 'showAttendanceDetails', 'photo'], true), 403, 'Only your company admin may manage attendance.');
+            if ($attendance && ! $isAdmin) {
+                $allowed = ['index', 'employeeIndex', 'clockIn', 'showAttendanceDetails', 'photo'];
+                abort_unless($hrReport || in_array($action, $allowed, true), 403, 'Only your company admin may manage attendance.');
                 if ($action === 'showAttendanceDetails') {
-                    $owner = \App\Models\User::findOrFail($request->integer('user_id'));
-                    abort_unless((int) $owner->id === (int) $actor->id || WorkforceAccess::canAccessRecord($actor, $owner), 403);
+                    $ownerId = $request->integer('user_id');
+                    if ($isHr) {
+                        abort_unless($ownerId === (int) $actor->id, 403);
+                    } else {
+                        $owner = \App\Models\User::findOrFail($ownerId);
+                        abort_unless((int) $owner->id === (int) $actor->id || WorkforceAccess::canAccessRecord($actor, $owner), 403);
+                    }
                 }
             }
             if ($clock || ($attendance && $route->getActionMethod() === 'clockIn')) {

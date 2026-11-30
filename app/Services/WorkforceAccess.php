@@ -9,12 +9,31 @@ class WorkforceAccess
 {
     public static function isHr(?User $user): bool
     {
-        return $user && strtolower((string) $user->role) === 'hr';
+        return $user?->normalizedRole() === 'hr';
     }
 
     public static function canManageLeaves(?User $user): bool
     {
         return static::isAdmin($user) || static::isHr($user);
+    }
+
+    /**
+     * Whether the actor can view or manage a leave request in Employee Leaves
+     * (Admins can access all company leaves; HR can access all non-HR, non-admin employees).
+     */
+    public static function canManageEmployeeLeave(?User $actor, User $owner): bool
+    {
+        if (! $actor || (int) $actor->company_id !== (int) $owner->company_id) {
+            return false;
+        }
+        if (static::isAdmin($actor)) {
+            return true;
+        }
+        if (! static::isHr($actor)) {
+            return false;
+        }
+
+        return ! static::isHr($owner) && ! static::isAdmin($owner);
     }
 
     public static function canAccessRecord(?User $actor, User $owner, ?string $category = null): bool
@@ -33,7 +52,7 @@ class WorkforceAccess
     public static function isAuthority(User $user): bool
     {
         return (bool) $user->company_staff_role_id
-            || in_array(strtolower((string) $user->role), ['hr', 'manager', 'developer', 'dev'], true);
+            || in_array($user->normalizedRole(), ['hr', 'manager', 'developer', 'dev'], true);
     }
 
     public static function users(Builder $query, string $category): Builder
@@ -48,6 +67,33 @@ class WorkforceAccess
                 if ($hasRoles) $q->whereNull('company_staff_role_id');
             }
         });
+    }
+
+    /**
+     * Scope a user query to all active company workforce members eligible for
+     * the Attendance section (excludes clients, company admins, and HR).
+     */
+    public static function attendanceEmployees(Builder $query): Builder
+    {
+        $hasRoles = $query->getModel()->getConnection()->getSchemaBuilder()->hasColumn('users', 'company_staff_role_id');
+        $query->whereRaw("LOWER(COALESCE(role, '')) NOT IN (?, ?)", ['client', 'hr']);
+
+        if ($hasRoles) {
+            return $query->where(function ($q) {
+                $q->whereNotNull('company_staff_role_id')
+                    ->orWhereRaw("LOWER(COALESCE(role, '')) NOT IN (?, ?, ?)", ['admin', 'administrator', 'superadmin']);
+            });
+        }
+
+        return $query->whereRaw("LOWER(COALESCE(role, '')) NOT IN (?, ?, ?)", ['admin', 'administrator', 'superadmin']);
+    }
+
+    /**
+     * Scope a user query to active HR accounts for the HR Attendance section.
+     */
+    public static function hrUsers(Builder $query): Builder
+    {
+        return $query->whereRaw("LOWER(COALESCE(role, '')) = ?", ['hr']);
     }
 
     public static function authorizeActor(): User
