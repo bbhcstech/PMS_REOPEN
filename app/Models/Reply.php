@@ -7,7 +7,11 @@ use Illuminate\Database\Eloquent\Model;
 
 class Reply extends TenantModel
 {
-    protected $fillable = ['ticket_id', 'user_id', 'message', 'attachment'];
+    protected $fillable = ['ticket_id', 'user_id', 'message', 'attachment', 'is_internal'];
+
+    protected $casts = [
+        'is_internal' => 'boolean',
+    ];
 
     public function user()
     {

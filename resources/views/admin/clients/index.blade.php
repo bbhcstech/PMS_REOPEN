@@ -170,6 +170,15 @@
                                                 </a>
                                             </li>
 
+                                            <li>
+                                                <form action="{{ route('clients.send-invite', $client->id) }}" method="POST">
+                                                    @csrf
+                                                    <button type="submit" class="dropdown-item">
+                                                        <i class="bi bi-envelope-check me-2 text-success"></i> Send Portal Invite
+                                                    </button>
+                                                </form>
+                                            </li>
+
                                             <li><hr class="dropdown-divider"></li>
 
                                             <li>

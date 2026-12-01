@@ -14,6 +14,7 @@ class Task extends TenantModel
 
      protected $fillable = [
         'company_id',
+        'ticket_id',
         'task_short_code',
         'title',
         'project_id',
@@ -77,6 +78,11 @@ class Task extends TenantModel
     public function project()
     {
         return $this->belongsTo(Project::class);
+    }
+
+    public function ticket()
+    {
+        return $this->belongsTo(Ticket::class, 'ticket_id');
     }
 
     public function milestone()

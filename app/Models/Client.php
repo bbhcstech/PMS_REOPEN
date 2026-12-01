@@ -13,6 +13,7 @@ class Client extends TenantModel
 
     protected $fillable = [
         'company_id',
+        'user_id',
         'salutation',
         'name',
         'email',
@@ -72,6 +73,11 @@ class Client extends TenantModel
         });
     }
 
+    public function user()
+    {
+        return $this->belongsTo(User::class, 'user_id');
+    }
+
     public function projects()
     {
         return $this->hasMany(Project::class, 'client_id');
@@ -79,7 +85,7 @@ class Client extends TenantModel
 
     public function tickets()
     {
-        return $this->hasMany(Ticket::class, 'requester_id');
+        return $this->hasMany(Ticket::class, 'client_id');
     }
 
     public function category()

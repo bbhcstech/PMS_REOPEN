@@ -9,9 +9,12 @@ use App\Models\Project;
 use App\Models\TicketGroup;
 use App\Models\Reply;
 use App\Models\TicketActivity;
+use App\Services\ClientPortalSchema;
+use App\Services\ProjectReopeningService;
 use App\Services\SystemNotificationService;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Carbon\Carbon;
 use App\Support\TicketAccess;
@@ -21,21 +24,35 @@ class TicketController extends Controller
 {
     public function index(Request $request)
     {
+        ClientPortalSchema::ensure();
         if (\App\Support\PlatformSupportAccess::companyAdmin(auth()->user())) {
             $company = \App\Models\Central\Company::find(auth()->user()->company_id);
             if ($company) app(\App\Services\InternalTicketRouting::class)->reconcile($company);
         }
-        $agents = User::where('company_id', auth()->user()->company_id)->whereRaw('LOWER(role) IN (?, ?, ?, ?, ?)', ['employee', 'developer', 'dev', 'manager', 'hr'])->whereNull('archived_at')->get();
+        $agents = User::where('company_id', auth()->user()->company_id)
+            ->whereRaw('LOWER(role) IN (?, ?, ?, ?, ?)', ['employee', 'developer', 'dev', 'manager', 'hr'])
+            ->whereNull('archived_at')
+            ->get()
+            ->filter->isWorkforceActive()
+            ->values();
         $projects = Project::where('company_id', auth()->user()->company_id)->get();
 
-        $tickets = Ticket::query();
+        $tickets = Ticket::with(['requester', 'agent', 'project', 'reopeningRecord']);
         $user = auth()->user();
 
         if (! TicketAccess::canManage()) {
             $tickets->where(function ($employeeTickets) use ($user) {
                 $employeeTickets->where('agent_id', $user->id)
-                    ->orWhere('requester_id', $user->id);
+                    ->orWhere('requester_id', $user->id)
+                    ->orWhere('forwarded_to_pm_id', $user->id)
+                    ->orWhereHas('project', function ($pq) use ($user) {
+                        $pq->where('project_manager_id', $user->id);
+                    });
             });
+        }
+
+        if ($request->filled('reopen_status')) {
+            $tickets->where('reopen_status', $request->reopen_status);
         }
 
         if ($request->filled('duration')) {
@@ -146,7 +163,14 @@ class TicketController extends Controller
 
     // create ticket
     $this->authorizeAssignment($request);
+    if ($request->filled('agent_id')) {
+        $agentUser = User::where('company_id', auth()->user()->company_id)->findOrFail($request->agent_id);
+        abort_unless($agentUser->isWorkforceActive(), 422, 'Selected employee is inactive or resigned and cannot be assigned.');
+    }
     $ticket = new Ticket();
+    if (\Illuminate\Support\Facades\Schema::connection('tenant')->hasColumn('tickets', 'ticket_code')) {
+        $ticket->ticket_code = app(ProjectReopeningService::class)->generateTicketCode((int) auth()->user()->company_id);
+    }
 
     $ticket->requester_type = $request->requester_type;
     $ticket->requester_id = $request->requester_name; // actual user ID selected
@@ -320,6 +344,17 @@ class TicketController extends Controller
             ['ticket_id' => $ticket->id, 'project_id' => $ticket->project_id, 'type' => 'ticket_status_updated', 'icon' => 'fa-ticket', 'color' => 'info']
         );
 
+        if ($ticket->client_id || $ticket->requester_type === 'client') {
+            $clientTitle = $ticket->status === 'in_progress'
+                ? 'Work Started: ' . $ticket->reference_code
+                : 'Ticket Update: ' . $ticket->reference_code;
+            app(ProjectReopeningService::class)->notifyClient(
+                $ticket,
+                $clientTitle,
+                'Your ticket "' . $ticket->subject . '" is now ' . Ticket::statusLabel($ticket->status) . '.'
+            );
+        }
+
         if (! $request->expectsJson() && ! $request->ajax()) {
             return back()->with('success', 'Ticket status updated.');
         }
@@ -367,9 +402,31 @@ class TicketController extends Controller
 
     public function show($id)
     {
-        $ticket = Ticket::with(['requester', 'agent', 'project.client', 'group', 'replies.user', 'activities.user'])->findOrFail($id);
+        ClientPortalSchema::ensure();
+        $ticket = Ticket::with([
+            'requester', 'agent', 'project.client', 'project.projectManager',
+            'group', 'replies.user', 'activities.user',
+            'tasks.users', 'reopeningRecord', 'forwardedPm', 'reviewer', 'clientRecord'
+        ])->findOrFail($id);
         TicketAccess::authorize($ticket);
-        $agents = User::where('company_id', auth()->user()->company_id)->whereRaw('LOWER(role) IN (?, ?, ?, ?, ?)', ['employee', 'developer', 'dev', 'manager', 'hr'])->whereNull('archived_at')->get();
+
+        $companyUsers = User::where('company_id', auth()->user()->company_id)
+            ->whereRaw('LOWER(role) <> ?', ['client'])
+            ->whereNull('archived_at')
+            ->orderBy('name')
+            ->get()
+            ->filter->isWorkforceActive()
+            ->values();
+
+        $agents = $companyUsers->filter(fn ($u) => in_array(strtolower((string) $u->role), ['employee', 'developer', 'dev', 'manager', 'hr'], true))->values();
+        $eligibleManagers = $companyUsers;
+        $pmNeedsReassignment = (bool) (
+            $ticket->project
+            && $ticket->reopening_requested
+            && in_array((string) $ticket->reopen_status, ['approved', 'pm_reassignment_required'], true)
+            && (!$ticket->forwardedPm || !$ticket->forwardedPm->isWorkforceActive())
+        );
+
         $groups = TicketGroup::all();
         $replies = Reply::where('ticket_id', $ticket->id)->with('user')->latest()->get();
         $activities = TicketActivity::where('ticket_id', $ticket->id)->with('user')->latest()->get();
@@ -379,87 +436,210 @@ class TicketController extends Controller
             ->latest()
             ->get();
 
-        return view('admin.tickets.show', compact('ticket', 'agents', 'groups', 'replies', 'activities', 'timeLogs'));
+        return view('admin.tickets.show', compact(
+            'ticket', 'agents', 'eligibleManagers', 'pmNeedsReassignment',
+            'groups', 'replies', 'activities', 'timeLogs'
+        ));
     }
 
     public function reply(Request $request, $id)
     {
+        ClientPortalSchema::ensure();
         $request->validate([
             'message' => 'required|string',
-            'attachment' => 'nullable|file|mimes:jpeg,png,jpg,pdf,docx,xlsx,xls,csv,txt,zip|max:2048',
+            'attachment' => 'nullable|file|mimes:jpeg,png,jpg,pdf,docx,xlsx,xls,csv,txt,zip|max:5120',
+            'is_internal' => 'nullable|boolean',
         ]);
 
         $ticket = Ticket::findOrFail($id);
         TicketAccess::authorize($ticket);
-
+        $isInternal = $request->boolean('is_internal');
         $attachmentPath = null;
 
         if ($request->hasFile('attachment')) {
-            $file = $request->file('attachment');
-            $filename = (string) Str::uuid() . '.' . $file->extension();
-            $file->move(public_path('admin/uploads/ticket_replies'), $filename);
-            $attachmentPath = 'admin/uploads/ticket_replies/' . $filename;
+            $attachmentPath = app(ProjectReopeningService::class)->storeTicketAttachment(
+                $request->file('attachment'),
+                (int) auth()->user()->company_id,
+                'client-ticket-replies'
+            );
         }
 
-        DB::connection('tenant')->transaction(function () use ($ticket, $request, $attachmentPath) {
-        Reply::create([
-            'ticket_id' => $ticket->id,
-            'user_id' => auth()->id(),
-            'message' => $request->message,
-            'attachment' => $attachmentPath,
-        ]);
+        DB::connection('tenant')->transaction(function () use ($ticket, $request, $attachmentPath, $isInternal) {
+            Reply::create([
+                'ticket_id' => $ticket->id,
+                'user_id' => auth()->id(),
+                'message' => $request->message,
+                'attachment' => $attachmentPath,
+                'is_internal' => $isInternal,
+            ]);
 
-        TicketActivity::create([
-            'ticket_id' => $ticket->id,
-            'project_id' => $ticket->project_id,
-            'user_id' => auth()->id(),
-            'assigned_to' => $ticket->agent_id,
-            'status' => $ticket->status,
-            'priority' => $ticket->priority,
-            'type' => 'Comment Added',
-            'content' => auth()->user()->name . ' added a comment/update: ' . Str::limit($request->message, 80),
-        ]);
+            TicketActivity::create([
+                'ticket_id' => $ticket->id,
+                'project_id' => $ticket->project_id,
+                'user_id' => auth()->id(),
+                'assigned_to' => $ticket->agent_id,
+                'status' => $ticket->status,
+                'priority' => $ticket->priority,
+                'type' => $isInternal ? 'Internal Note' : 'Comment Added',
+                'content' => auth()->user()->name . ($isInternal ? ' added an internal note.' : ' added a comment/update: ' . Str::limit($request->message, 80)),
+                'is_client_visible' => ! $isInternal,
+            ]);
         });
 
         $this->notifyParticipants($ticket, 'Ticket Reply', auth()->user()->name . ' replied to ticket #' . $ticket->id);
+        if (! $isInternal && ($ticket->client_id || $ticket->requester_type === 'client')) {
+            app(ProjectReopeningService::class)->notifyClient(
+                $ticket,
+                'New Update on ' . $ticket->reference_code,
+                auth()->user()->name . ' posted a response on "' . $ticket->subject . '".'
+            );
+        }
         return redirect()->back()->with('success', 'Reply added successfully.');
     }
 
     public function updateDetails(Request $request, $id)
     {
-        abort_unless(TicketAccess::canManage(), 403);
+        $ticket = Ticket::with('project')->findOrFail($id);
+        abort_unless(TicketAccess::canManage($ticket), 403);
         $request->validate([
             'agent_id' => ['nullable', Rule::exists('tenant.users', 'id')->where('company_id', auth()->user()->company_id)->whereIn('role', ['employee', 'developer', 'dev', 'manager', 'hr'])],
             'group_id' => 'nullable|exists:ticket_groups,id',
             'priority' => 'nullable|in:low,medium,high,critical',
-            'status' => 'sometimes|required|in:open,in_progress,pending,resolved,closed,reopened',
+            'status' => 'sometimes|required|in:open,in_progress,pending,resolved,closed,reopened,ready_for_verification',
             'type_id' => 'nullable|integer|min:1',
         ]);
 
-        $ticket = Ticket::findOrFail($id);
         TicketAccess::authorize($ticket);
 
+        if ($request->filled('agent_id') && (int) $request->agent_id !== (int) $ticket->agent_id) {
+            $agentUser = User::where('company_id', auth()->user()->company_id)->findOrFail($request->agent_id);
+            abort_unless($agentUser->isWorkforceActive(), 422, 'Selected employee is inactive or resigned and cannot be assigned.');
+        }
 
         $this->authorizeAssignment($request, $ticket);
         $ticket->fill($request->only(['agent_id', 'group_id', 'priority', 'status', 'type_id']));
 
         DB::connection('tenant')->transaction(function () use ($ticket, $request) {
-        $ticket->save();
+            $ticket->save();
 
-        TicketActivity::create([
-            'ticket_id' => $ticket->id,
-            'project_id' => $ticket->project_id,
-            'user_id' => auth()->id(),
-            'assigned_to' => $ticket->agent_id,
-            'status' => $ticket->status,
-            'priority' => $ticket->priority,
-            'type' => 'Details Updated',
-            'content' => 'Ticket details updated by ' . auth()->user()->name,
-        ]);
+            TicketActivity::create([
+                'ticket_id' => $ticket->id,
+                'project_id' => $ticket->project_id,
+                'user_id' => auth()->id(),
+                'assigned_to' => $ticket->agent_id,
+                'status' => $ticket->status,
+                'priority' => $ticket->priority,
+                'type' => 'Details Updated',
+                'content' => 'Ticket details updated by ' . auth()->user()->name,
+            ]);
         });
 
         $this->notifyParticipants($ticket, 'Ticket Details Updated', auth()->user()->name . ' updated ticket #' . $ticket->id);
         return redirect()->back()->with('success', 'Ticket details updated.');
+    }
+
+    public function reviewReopening(Request $request, $id)
+    {
+        ClientPortalSchema::ensure();
+        abort_unless(TicketAccess::isAdminOrHr(), 403, 'Only Admin or HR can review project reopening requests.');
+
+        $validated = $request->validate([
+            'decision' => 'required|in:approve,reject,request_info',
+            'note' => 'nullable|string|max:1500|required_if:decision,reject|required_if:decision,request_info',
+        ]);
+
+        $ticket = Ticket::findOrFail($id);
+        TicketAccess::authorize($ticket, true);
+
+        try {
+            app(ProjectReopeningService::class)->reviewReopeningRequest(
+                $ticket,
+                auth()->user(),
+                $validated['decision'],
+                $validated['note'] ?? null
+            );
+        } catch (\DomainException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+
+        $messages = [
+            'approve' => 'Project reopening request approved and forwarded cleanly.',
+            'reject' => 'Project reopening request rejected and client notified.',
+            'request_info' => 'Clarification requested from the client.',
+        ];
+
+        return redirect()->back()->with('success', $messages[$validated['decision']]);
+    }
+
+    public function reassignPm(Request $request, $id)
+    {
+        ClientPortalSchema::ensure();
+        abort_unless(TicketAccess::isAdminOrHr(), 403, 'Only Admin or HR can assign or reassign a Project Manager.');
+
+        $validated = $request->validate([
+            'project_manager_id' => ['required', 'integer', Rule::exists('tenant.users', 'id')->where('company_id', auth()->user()->company_id)],
+            'reason' => 'nullable|string|max:500',
+        ]);
+
+        $ticket = Ticket::with('project')->findOrFail($id);
+        TicketAccess::authorize($ticket, true);
+        abort_unless($ticket->project, 422, 'This ticket is not linked to a project.');
+
+        try {
+            app(ProjectReopeningService::class)->assignProjectManager(
+                $ticket->project,
+                auth()->user(),
+                (int) $validated['project_manager_id'],
+                $ticket,
+                $validated['reason'] ?? null
+            );
+        } catch (\DomainException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->back()->with('success', 'Active Project Manager assigned and notified.');
+    }
+
+    public function markReadyForVerification(Request $request, $id)
+    {
+        ClientPortalSchema::ensure();
+        $ticket = Ticket::with('project')->findOrFail($id);
+        abort_unless(TicketAccess::canManage($ticket), 403, 'You are not authorized to send this ticket for client verification.');
+
+        $validated = $request->validate([
+            'summary' => 'nullable|string|max:1500',
+        ]);
+
+        try {
+            app(ProjectReopeningService::class)->markReadyForVerification($ticket, auth()->user(), $validated['summary'] ?? null);
+        } catch (\DomainException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->back()->with('success', 'Ticket marked Ready for Client Verification and client notified.');
+    }
+
+    public function downloadAttachment(Request $request, $id)
+    {
+        ClientPortalSchema::ensure();
+        $ticket = Ticket::with(['project', 'requester'])->findOrFail($id);
+        TicketAccess::authorize($ticket);
+
+        $path = $ticket->attachment;
+        if ($request->filled('reply_id')) {
+            $reply = Reply::where('ticket_id', $ticket->id)->findOrFail((int) $request->reply_id);
+            $path = $reply->attachment;
+        }
+
+        abort_unless($path, 404);
+
+        if (Storage::disk('local')->exists($path)) {
+            return Storage::disk('local')->download($path, basename($path));
+        }
+
+        $publicPath = public_path($path);
+        abort_unless(is_file($publicPath), 404);
+        return response()->download($publicPath, basename($publicPath));
     }
 
     public function reopen(Request $request, $id)

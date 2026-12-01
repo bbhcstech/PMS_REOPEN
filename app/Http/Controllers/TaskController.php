@@ -124,12 +124,12 @@ public function getAssignedToUsersAttribute()
 }
 public function create(Request $request)
 {
-    abort_unless($this->canCreateWorkItems(), 403);
+    \App\Services\ClientPortalSchema::ensure();
 
     $duplicateTask = null;
     $assignedUserIds = [];
 
-    $projects = Project::all();
+    $projects = Project::when(auth()->user()?->company_id, fn ($q) => $q->where('company_id', auth()->user()->company_id))->get();
     $labels = TaskLabel::with('project')->get();
     $taskCategories = TaskCategory::all();
     $milestones = ProjectMilestone::all();
@@ -137,9 +137,20 @@ public function create(Request $request)
     $project = null;
 
     // If coming from a specific project page
-    if ($request->has('project_id')) {
+    if ($request->filled('project_id')) {
         $project = Project::find($request->project_id);
+        if ($project) {
+            \App\Services\TenantScope::authorizeCompany($project->company_id);
+        }
     }
+
+    abort_unless($this->canCreateWorkItems($project), 403);
+
+    $selectedTicketId = $request->query('ticket_id');
+    $projectTickets = \App\Models\Ticket::where('company_id', auth()->user()?->company_id)
+        ->when($project, fn ($q) => $q->where('project_id', $project->id))
+        ->latest()
+        ->get();
 
     // Handle duplication
     if ($request->has('duplicate_id')) {
@@ -162,7 +173,13 @@ public function create(Request $request)
     // departments, designations, countries, etc.
     $departments = Department::with('parent')->latest()->get();
     $designations = Designation::all();
-    $users = User::where('role', 'employee')->orderBy('name')->get();
+    $users = User::where('company_id', auth()->user()?->company_id)
+        ->whereRaw('LOWER(role) IN (?, ?, ?)', ['employee', 'developer', 'dev'])
+        ->whereNull('archived_at')
+        ->orderBy('name')
+        ->get()
+        ->filter->isWorkforceActive()
+        ->values();
     $countries = Country::forForms();
     $employee = null;
     $prtdepartments = ParentDepartment::latest()->get();
@@ -182,6 +199,8 @@ public function create(Request $request)
         'users',
         'tasks',
         'project',
+        'projectTickets',
+        'selectedTicketId',
         'labels',
         'taskCategories',
         'milestones',
@@ -214,8 +233,20 @@ public function create(Request $request)
 
  public function store(Request $request)
 {
-   abort_unless($this->canCreateWorkItems(), 403);
+   $user = auth()->user();
+   $role = strtolower((string) $user?->role);
+   $hasStaticRole = in_array($role, ['admin', 'hr', 'manager', 'administrator', 'superadmin'], true)
+       || \Illuminate\Support\Facades\Auth::guard('super_admin')->check();
+   if (! $hasStaticRole && (! $user || ! $user->company_id || ! $user->isWorkforceActive())) {
+       abort(403);
+   }
    $this->validateTaskDates($request);
+   \App\Services\ClientPortalSchema::ensure();
+   $project = $request->filled('project_id') ? Project::find($request->project_id) : null;
+   if ($project) {
+       \App\Services\TenantScope::authorizeCompany($project->company_id);
+   }
+   abort_unless($this->canCreateWorkItems($project), 403);
    \App\Services\TaskFormSchema::ensure();
    \App\Services\TaskPrioritySchema::ensure();
    \App\Services\TaskLabelsSchema::ensure();
@@ -258,6 +289,7 @@ public function create(Request $request)
         'remarks'           => 'nullable|string|max:2000',
         'category_id'       => 'nullable|integer',
         'parent_id'         => 'nullable|integer',
+        'ticket_id'         => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('tenant.tickets', 'id')->where('company_id', auth()->user()?->company_id)],
         'status'            => 'nullable|in:Waiting for Approval,To Do,Doing,Incomplete,Completed',
         'image_url' => [
             'nullable',
@@ -271,6 +303,18 @@ public function create(Request $request)
             },
         ]
     ]);
+
+    if ($request->filled('ticket_id')) {
+        $linkedTicket = \App\Models\Ticket::where('company_id', auth()->user()?->company_id)->findOrFail($request->ticket_id);
+        abort_unless((int) $linkedTicket->project_id === (int) $request->project_id, 422, 'Ticket must belong to the selected project.');
+    }
+
+    $assigneeIds = collect((array) $request->assigned_to)->map(fn ($id) => (int) $id)->filter()->unique()->values();
+    foreach ($assigneeIds as $assigneeId) {
+        $assigneeUser = User::where('company_id', auth()->user()?->company_id)->findOrFail($assigneeId);
+        abort_if(strtolower((string) $assigneeUser->role) === 'client', 422, 'Clients cannot be assigned internal tasks.');
+        abort_unless($assigneeUser->isWorkforceActive(), 422, "Cannot assign task to inactive/resigned employee: {$assigneeUser->name}");
+    }
 
     $profileImagePath = null;
 
@@ -315,9 +359,22 @@ public function create(Request $request)
         'progress'          => 0,
         'category_id'       => $request->category_id,
         'parent_id'         => $request->parent_id,
+        'ticket_id'         => $request->ticket_id,
         'status'            => 'To Do',
         'is_completed'      => 0,
     ]);
+
+    if ($task->ticket_id) {
+        \App\Models\TicketActivity::create([
+            'ticket_id' => $task->ticket_id,
+            'project_id' => $task->project_id,
+            'user_id' => auth()->id(),
+            'assigned_to' => $task->assigned_to,
+            'type' => 'Task Linked',
+            'content' => (auth()->user()->name ?? 'PM') . ' created linked task: ' . $task->title,
+            'is_client_visible' => true,
+        ]);
+    }
 
     try {
         UserActivity::create([
@@ -332,6 +389,23 @@ public function create(Request $request)
     if ($request->has('assigned_to')) {
         try {
             $this->syncTaskAssignees($task, (array) $request->assigned_to);
+            if ($project) {
+                $existingMemberIds = $project->users()->pluck('users.id')->map(fn ($id) => (int) $id)->all();
+                $attachData = [];
+                foreach ((array) $request->assigned_to as $memberId) {
+                    $memberId = (int) $memberId;
+                    if (! in_array($memberId, $existingMemberIds, true)) {
+                        $attachData[$memberId] = [
+                            'assigned_by' => auth()->id(),
+                            'assigned_at' => now(),
+                            'role' => 'Project Member',
+                        ];
+                    }
+                }
+                if (! empty($attachData)) {
+                    $project->users()->attach($attachData);
+                }
+            }
         } catch (\Throwable $e) {
             \Log::warning('syncTaskAssignees failed: ' . $e->getMessage());
         }
@@ -377,6 +451,8 @@ public function create(Request $request)
 
   public function edit(Task $task)
 {
+    \App\Services\ClientPortalSchema::ensure();
+    abort_unless($this->canCreateWorkItems($task->project), 403);
     $task->load(['assignees']); // eager load to avoid null
 
     $projects = Project::all();
@@ -396,7 +472,13 @@ public function create(Request $request)
     
         $designations = Designation::all();
          $departments = Department::with('parent')->latest()->get();
-        $users = User::where('role', 'employee')->orderBy('name')->get();
+        $users = User::where('company_id', auth()->user()?->company_id)
+            ->whereRaw('LOWER(role) IN (?, ?, ?)', ['employee', 'developer', 'dev'])
+            ->whereNull('archived_at')
+            ->orderBy('name')
+            ->get()
+            ->filter->isWorkforceActive()
+            ->values();
        $countries = Country::forForms();
        $employee = null;
        $prtdepartments = ParentDepartment::latest()->get();
@@ -417,8 +499,16 @@ public function create(Request $request)
 
 public function update(Request $request, Task $task)
 {
-    abort_unless($this->canCreateWorkItems(), 403);
+    $user = auth()->user();
+    $role = strtolower((string) $user?->role);
+    $hasStaticRole = in_array($role, ['admin', 'hr', 'manager', 'administrator', 'superadmin'], true)
+        || \Illuminate\Support\Facades\Auth::guard('super_admin')->check();
+    if (! $hasStaticRole && (! $user || ! $user->company_id || ! $user->isWorkforceActive())) {
+        abort(403);
+    }
     $this->validateTaskDates($request);
+    \App\Services\ClientPortalSchema::ensure();
+    abort_unless($this->canCreateWorkItems($task->project), 403);
     \App\Services\TaskFormSchema::ensure();
     \App\Services\TaskPrioritySchema::ensure();
     \App\Services\TaskLabelsSchema::ensure();
@@ -483,7 +573,17 @@ public function update(Request $request, Task $task)
         $profileImagePath = 'admin/uploads/task-files/' . $imageName;
     }
 
-    $isEmployee = strtolower((string) auth()->user()?->role) === 'employee';
+    // Ensure newly added assignees are active same-company workforce
+    $existingAssigneeIds = $task->assignees()->pluck('users.id')->map(fn ($id) => (int) $id)->all();
+    foreach (collect((array) $request->assigned_to)->map(fn ($id) => (int) $id)->filter()->unique() as $assigneeId) {
+        if (! in_array($assigneeId, $existingAssigneeIds, true)) {
+            $assigneeUser = User::where('company_id', auth()->user()?->company_id)->findOrFail($assigneeId);
+            abort_if(strtolower((string) $assigneeUser->role) === 'client', 422, 'Clients cannot be assigned internal tasks.');
+            abort_unless($assigneeUser->isWorkforceActive(), 422, "Cannot assign task to inactive/resigned employee: {$assigneeUser->name}");
+        }
+    }
+
+    $isEmployee = in_array(strtolower((string) auth()->user()?->role), ['employee', 'developer', 'dev'], true);
     $newStatus = $isEmployee ? ($request->status ?? $task->status) : $task->status;
     $newProgress = $isEmployee ? $request->integer('progress', (int) ($task->progress ?? 0)) : (int) ($task->progress ?? 0);
     $newBoardColumn = $isEmployee ? ($request->board_column_id ?? $this->boardColumnForStatus($newStatus)) : $task->board_column_id;
@@ -688,6 +788,10 @@ public function updateStatus(Request $request, Task $task)
         $project->refresh();
     }
 
+    if ($task->status === 'Completed') {
+        $this->notifyTicketManagerOnTaskCompletion($task);
+    }
+
     return response()->json([
         'success' => true,
         'status' => $task->status,
@@ -750,7 +854,7 @@ public function show(Task $task)
     $this->authorizeTaskAccess($task);
 
     $task->load([
-        'project', 'assignee', 'assignees', 'createdBy', 'latestUpdate.user', 'updates.user', 'parent',
+        'project', 'ticket', 'assignee', 'assignees', 'createdBy', 'latestUpdate.user', 'updates.user', 'parent',
         'notes.user',
         'activityLogs.user',
         'subTasks.assignee',
@@ -814,6 +918,7 @@ public function markComplete(Task $task)
     $this->authorizeTaskAccess($task);
     $this->applyTaskStatus($task, 'Completed', 100, null);
     $this->recordTaskUpdate($task, 'Completed', 100, null);
+    $this->notifyTicketManagerOnTaskCompletion($task);
 
     return redirect()->back()->with('success', 'Task marked as completed.');
 }
@@ -1053,11 +1158,66 @@ private function validateTaskDates(Request $request): void
     ]);
 }
 
-private function canCreateWorkItems(): bool
+private function canCreateWorkItems(?Project $project = null): bool
 {
-    $role = strtolower((string) auth()->user()?->role);
-    return in_array($role, ['admin', 'hr', 'manager', 'administrator', 'superadmin'], true)
-        || \Illuminate\Support\Facades\Auth::guard('super_admin')->check();
+    $user = auth()->user();
+    if (! $user) {
+        return \Illuminate\Support\Facades\Auth::guard('super_admin')->check();
+    }
+    $role = strtolower((string) $user->role);
+    if (in_array($role, ['admin', 'hr', 'manager', 'administrator', 'superadmin'], true)
+        || \Illuminate\Support\Facades\Auth::guard('super_admin')->check()) {
+        return true;
+    }
+    if (! $user->company_id || ! $user->isWorkforceActive()) {
+        return false;
+    }
+    if ($project) {
+        return (int) $project->project_manager_id === (int) $user->id;
+    }
+    return Project::where('company_id', $user->company_id)
+        ->where('project_manager_id', $user->id)
+        ->exists();
+}
+
+private function notifyTicketManagerOnTaskCompletion(Task $task): void
+{
+    if (! $task->ticket_id) {
+        return;
+    }
+    $ticket = \App\Models\Ticket::with(['project.projectManager', 'forwardedPm'])->find($task->ticket_id);
+    if (! $ticket) {
+        return;
+    }
+
+    \App\Models\TicketActivity::create([
+        'ticket_id' => $ticket->id,
+        'project_id' => $ticket->project_id,
+        'user_id' => auth()->id(),
+        'assigned_to' => $ticket->agent_id,
+        'status' => $ticket->status,
+        'priority' => $ticket->priority,
+        'type' => 'Task Completed',
+        'content' => (auth()->user()->name ?? 'Developer') . ' completed task "' . $task->title . '". Ready for PM review.',
+        'is_client_visible' => true,
+    ]);
+
+    $recipients = collect();
+    if ($ticket->forwardedPm && $ticket->forwardedPm->isWorkforceActive()) {
+        $recipients->push($ticket->forwardedPm);
+    } elseif ($ticket->project?->resolvedActiveProjectManager()) {
+        $recipients->push($ticket->project->resolvedActiveProjectManager());
+    }
+    $recipients = $recipients->merge(SystemNotificationService::admins((int) $ticket->company_id))->unique('id');
+    if ($recipients->isNotEmpty()) {
+        SystemNotificationService::notifyUser(
+            $recipients,
+            'Ticket Task Completed: ' . $ticket->reference_code,
+            (auth()->user()->name ?? 'Developer') . ' completed task "' . $task->title . '" on ticket ' . $ticket->reference_code . '.',
+            route('tickets.show', $ticket->id),
+            ['ticket_id' => $ticket->id, 'project_id' => $ticket->project_id, 'type' => 'ticket_task_completed', 'icon' => 'fa-check']
+        );
+    }
 }
 
 private function boardColumnForStatus(?string $status): int
@@ -1120,7 +1280,7 @@ private function recordTaskUpdate(Task $task, ?string $status, ?int $progress, ?
 
 private function authorizeTaskAccess(Task $task): void
 {
-    if ($this->canCreateWorkItems()) {
+    if ($this->canCreateWorkItems($task->project)) {
         return;
     }
 

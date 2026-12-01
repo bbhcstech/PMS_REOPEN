@@ -33,6 +33,13 @@ class EnforceRolePermissionToggles
             return $next($request);
         }
 
+        if ($user->normalizedRole() === 'client') {
+            if (str_starts_with($routeName, 'client.') || str_starts_with($routeName, 'client-invite.')) {
+                return $next($request);
+            }
+            abort(403, 'Client accounts can only access the Client Portal.');
+        }
+
         $isAdmin = in_array($user->normalizedRole(), ['admin', 'superadmin'], true);
 
         // 1. Super Admin "Manage Features" applies to every company user, admins included, on every

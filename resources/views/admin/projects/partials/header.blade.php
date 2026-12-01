@@ -81,6 +81,7 @@
         'not started' => 'Not Started',
         'in progress' => 'In Progress',
         'on hold' => 'On Hold',
+        'reopened' => 'Reopened',
         'completed' => 'Completed',
         'delayed' => 'Delayed',
     ];

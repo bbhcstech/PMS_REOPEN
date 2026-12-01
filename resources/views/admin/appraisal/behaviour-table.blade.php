@@ -23,7 +23,12 @@
                 <td>{{ $hasRatings ? number_format($record->communication_score, 1) : 'Not rated' }}</td>
                 <td>{{ $hasRatings ? number_format($record->punctuality_score, 1) : 'Not rated' }}</td>
                 <td><span class="fw-bold text-warning">{{ $hasRatings ? number_format($record->behaviour_score, 1).' / 100' : 'Awaiting ratings' }}</span></td>
-                <td><small class="text-muted">{{ $hasRatings ? $record->behaviour_remarks : 'Reviewer feedback required.' }}</small></td>
+                <td>
+                    <small class="text-muted">{{ $hasRatings ? $record->behaviour_remarks : 'Reviewer feedback required.' }}</small>
+                    @if($hasRatings && $record->evaluator)
+                        <div class="text-muted mt-1" style="font-size: 0.72rem;">Rated by: {{ $record->evaluator->name }}</div>
+                    @endif
+                </td>
                 @if($isBehaviourAdmin)<td>
                     @if($canRate)
                     <button type="button" class="btn btn-sm btn-purple-primary" data-bs-toggle="modal" data-bs-target="#behaviourRating-{{ $employee->id }}">{{ $hasRatings ? 'Edit ratings' : 'Add ratings' }}</button>

@@ -72,8 +72,21 @@
                             <option value="reopened" {{ request('status') == 'reopened' ? 'selected' : '' }}>REOPENED</option>
                             <option value="in_progress" {{ request('status') == 'in_progress' ? 'selected' : '' }}>In progress</option>
                             <option value="pending" {{ request('status') == 'pending' ? 'selected' : '' }}>On hold</option>
+                            <option value="ready_for_verification" {{ request('status') == 'ready_for_verification' ? 'selected' : '' }}>Ready for Verification</option>
                             <option value="resolved" {{ request('status') == 'resolved' ? 'selected' : '' }}>Finished</option>
                             <option value="closed" {{ request('status') == 'closed' ? 'selected' : '' }}>Closed</option>
+                        </select>
+                    </div>
+
+                    <div class="col-lg-2 col-md-4">
+                        <label for="reopen_status" class="form-label fw-semibold text-dark mb-1">Reopening</label>
+                        <select class="form-select rounded-3" id="reopen_status" name="reopen_status">
+                            <option value="">All Requests</option>
+                            <option value="pending_review" {{ request('reopen_status') == 'pending_review' ? 'selected' : '' }}>Pending Approval</option>
+                            <option value="more_info_requested" {{ request('reopen_status') == 'more_info_requested' ? 'selected' : '' }}>Info Requested</option>
+                            <option value="pm_reassignment_required" {{ request('reopen_status') == 'pm_reassignment_required' ? 'selected' : '' }}>Needs PM</option>
+                            <option value="approved" {{ request('reopen_status') == 'approved' ? 'selected' : '' }}>Approved</option>
+                            <option value="rejected" {{ request('reopen_status') == 'rejected' ? 'selected' : '' }}>Rejected</option>
                         </select>
                     </div>
 
@@ -175,10 +188,16 @@
                                 <td>
                                     <input type="checkbox" class="ticket-checkbox form-check-input" value="{{ $ticket->id }}">
                                 </td>
-                                <td class="fw-bold">#{{ $ticket->id }}</td>
+                                <td class="fw-bold">
+                                    <div>{{ $ticket->reference_code }}</div>
+                                    <small class="text-muted fw-normal">#{{ $ticket->id }}</small>
+                                </td>
                                 <td>
                                     <div class="fw-bold text-dark mb-0">{{ Str::limit($ticket->subject, 40) }}</div>
                                     <small class="text-muted"><i class="bx bx-folder me-1 text-primary"></i> {{ $ticket->project?->name ?? 'General Support' }}</small>
+                                    @if($ticket->reopening_requested)
+                                        <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1">{{ str_replace('_', ' ', strtoupper($ticket->reopen_status ?? 'requested')) }}</span>
+                                    @endif
                                 </td>
                                 <td>
                                     <div class="fw-semibold text-dark">{{ $ticket->requester_name ?? 'Client' }}</div>
@@ -216,12 +235,13 @@
                                     <select name="status"
                                             class="form-select form-select-sm change-status rounded-pill px-3"
                                             data-ticket-id="{{ $ticket->id }}"
-                                            @disabled((!\App\Support\TicketAccess::canManage() && (int) $ticket->agent_id !== (int) auth()->id()) || !(auth()->user()?->hasModulePermission('tickets', 'edit') ?? false))
+                                            @disabled((!\App\Support\TicketAccess::canManage($ticket) && (int) $ticket->agent_id !== (int) auth()->id()) || !(auth()->user()?->hasModulePermission('tickets', 'edit') ?? false))
                                             style="min-width: 130px;">
                                         <option value="open" {{ strtolower($ticket->status) == 'open' ? 'selected' : '' }}>Start</option>
                                         <option value="reopened" {{ strtolower($ticket->status) == 'reopened' ? 'selected' : '' }}>REOPENED</option>
                                         <option value="in_progress" {{ strtolower($ticket->status) == 'in_progress' ? 'selected' : '' }}>In progress</option>
-                            <option value="pending" {{ strtolower($ticket->status) == 'pending' ? 'selected' : '' }}>On hold</option>
+                                        <option value="pending" {{ strtolower($ticket->status) == 'pending' ? 'selected' : '' }}>On hold</option>
+                                        <option value="ready_for_verification" {{ strtolower($ticket->status) == 'ready_for_verification' ? 'selected' : '' }}>Ready for Verification</option>
                                         <option value="resolved" {{ strtolower($ticket->status) == 'resolved' ? 'selected' : '' }}>Finished</option>
                                         <option value="closed" {{ strtolower($ticket->status) == 'closed' ? 'selected' : '' }}>Closed</option>
                                     </select>

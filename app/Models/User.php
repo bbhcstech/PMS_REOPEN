@@ -688,6 +688,15 @@ class User extends Authenticatable
             return true;
         }
 
+        if (in_array(strtolower((string) $this->role), ['client'], true)) {
+            $client = $this->clientProfile();
+            if ($client && (($client->login_allowed === false || $client->login_allowed === 0 || $client->login_allowed === '0')
+                || in_array(strtolower(trim((string) ($client->status ?? 'active'))), ['inactive', 'disabled', 'suspended'], true))) {
+                return false;
+            }
+            return true;
+        }
+
         $employeeStatus = $this->employeeDetail ? (string) $this->employeeDetail->status : 'Active';
 
         // Check if employee has exit date
@@ -718,6 +727,14 @@ class User extends Authenticatable
         $loginAllowed = (bool) $this->login_allowed;
         $employeeStatus = $this->employeeDetail ? (string) $this->employeeDetail->status : 'Active';
         $normalizedStatus = strtolower(trim($employeeStatus));
+
+        if (strtolower((string) $this->role) === 'client') {
+            $client = $this->clientProfile();
+            if ($client && (($client->login_allowed === false || $client->login_allowed === 0 || $client->login_allowed === '0')
+                || in_array(strtolower(trim((string) ($client->status ?? 'active'))), ['inactive', 'disabled', 'suspended'], true))) {
+                return 'Your client portal account is inactive. Please contact support.';
+            }
+        }
 
         // Check login_allowed first
         if (!$loginAllowed) {
@@ -809,5 +826,79 @@ class User extends Authenticatable
     public function adminDocuments()
     {
         return $this->hasMany(AdminDocument::class, 'user_id');
+    }
+
+    public function clientRecord()
+    {
+        return $this->hasOne(Client::class, 'user_id');
+    }
+
+    public function clientProfile(): ?Client
+    {
+        if (! \Illuminate\Support\Facades\Schema::connection('tenant')->hasTable('clients')) {
+            return null;
+        }
+
+        if (\Illuminate\Support\Facades\Schema::connection('tenant')->hasColumn('clients', 'user_id')) {
+            $linked = Client::withoutGlobalScopes()
+                ->where('user_id', $this->id)
+                ->when($this->company_id, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $this->company_id)->orWhereNull('company_id')))
+                ->first();
+            if ($linked) {
+                return $linked;
+            }
+        }
+
+        $byEmail = Client::withoutGlobalScopes()
+            ->whereRaw('LOWER(email) = ?', [strtolower(trim((string) $this->email))])
+            ->when($this->company_id, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $this->company_id)->orWhereNull('company_id')))
+            ->first();
+
+        if ($byEmail && empty($byEmail->user_id)
+            && \Illuminate\Support\Facades\Schema::connection('tenant')->hasColumn('clients', 'user_id')) {
+            try {
+                $byEmail->forceFill(['user_id' => $this->id])->saveQuietly();
+            } catch (\Throwable $e) {
+            }
+        }
+
+        return $byEmail;
+    }
+
+    /**
+     * Check whether an internal employee/PM user is actively employed and allowed to receive work.
+     */
+    public function isWorkforceActive(): bool
+    {
+        if ($this->is_active === false || $this->is_active === 0 || $this->is_active === '0') {
+            return false;
+        }
+        if ($this->login_allowed === false || $this->login_allowed === 0 || $this->login_allowed === '0') {
+            return false;
+        }
+        if (! empty($this->archived_at)) {
+            return false;
+        }
+
+        $conn = $this->getConnectionName() ?: config('database.default', 'tenant');
+        if (! \Illuminate\Support\Facades\Schema::connection($conn)->hasTable('employee_details')) {
+            return true;
+        }
+
+        $detail = $this->relationLoaded('employeeDetail') ? $this->employeeDetail : $this->employeeDetail()->first();
+        if ($detail) {
+            if ($detail->login_allowed === false || $detail->login_allowed === 0 || $detail->login_allowed === '0') {
+                return false;
+            }
+            $status = strtolower(trim((string) ($detail->status ?? 'active')));
+            if (in_array($status, ['inactive', 'exited', 'terminated', 'suspended', 'deactivated', 'resigned'], true)) {
+                return false;
+            }
+            if ($this->hasExitDatePassed()) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

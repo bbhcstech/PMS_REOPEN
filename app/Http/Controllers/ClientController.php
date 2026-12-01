@@ -436,15 +436,23 @@ class ClientController extends Controller
                 $data['profile_picture']     = $profileImagePath;
             }
 
+            $companyId = app(\App\Services\CompanyContext::class)->id() ?? auth()->user()?->company_id;
+
             // create linked user
             $user = User::create([
+                'company_id'    => $companyId,
                 'name'          => $request->name,
                 'email'         => $request->email,
                 'mobile'        => $request->mobile,
                 'password'      => $password,
                 'role'          => 'client',
+                'login_allowed' => $request->boolean('login_allowed', true),
                 'profile_image' => $profileImagePath,
             ]);
+
+            if (\Illuminate\Support\Facades\Schema::connection('tenant')->hasColumn('clients', 'user_id')) {
+                $data['user_id'] = $user->id;
+            }
 
             // company logo upload
             $data['company_logo'] = null;
@@ -710,7 +718,13 @@ class ClientController extends Controller
             $user->name   = $request->name;
             $user->email  = $request->email;
             $user->mobile = $request->mobile;
+            if ($request->has('login_allowed')) {
+                $user->login_allowed = $request->boolean('login_allowed');
+            }
             $user->save();
+            if (\Illuminate\Support\Facades\Schema::connection('tenant')->hasColumn('clients', 'user_id') && empty($client->user_id)) {
+                $client->forceFill(['user_id' => $user->id])->saveQuietly();
+            }
         }
 
         return redirect()->route('clients.index')->with('success', 'Client updated successfully.');

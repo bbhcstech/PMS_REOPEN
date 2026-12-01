@@ -16,6 +16,7 @@ Route::post('/clients/pending/bulk-action', [ClientController::class, 'pendingBu
 Route::get('/clients/lookup-pincode', [ClientController::class, 'lookupPincode'])->name('clients.lookup-pincode');
 Route::resource('clients', ClientController::class);
 Route::get('/clients/{client}', [ClientController::class, 'show'])->name('clients.show');
+Route::post('/clients/{client}/send-invite', [\App\Http\Controllers\Client\ClientInviteController::class, 'sendInvite'])->name('clients.send-invite');
 Route::resource('collaborating-companies', CollaboratingCompanyController::class);
 Route::resource('admin/companies', CompanyManagementController::class)->names('admin.companies');
 Route::post('admin/companies/{company}/activate', [CompanyManagementController::class, 'activate'])->name('admin.companies.activate');

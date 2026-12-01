@@ -13,18 +13,27 @@
     <!-- Top Header & Breadcrumbs -->
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
         <div>
-            <div class="d-flex align-items-center gap-2 mb-1">
+            <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+                <span class="badge bg-dark-subtle text-dark border px-2 py-1">{{ $ticket->reference_code }}</span>
                 <h3 class="fw-bold mb-0 text-dark">Ticket #{{ $ticket->id }}: {{ Str::limit($ticket->subject, 50) }}</h3>
                 @if(strtolower((string)$ticket->status) == 'open')
                     <span class="badge bg-warning text-dark px-3 py-2 fs-6">Start</span>
                 @elseif(strtolower((string)$ticket->status) == 'reopened')
                     <span class="badge bg-danger px-3 py-2 fs-6 animate-pulse"><i class="bx bx-redo me-1"></i> REOPENED</span>
+                @elseif(strtolower((string)$ticket->status) == 'ready_for_verification')
+                    <span class="badge bg-primary px-3 py-2 fs-6"><i class="bx bx-check-shield me-1"></i> Ready for Client Verification</span>
                 @elseif(strtolower((string)$ticket->status) == 'resolved')
                     <span class="badge bg-success px-3 py-2 fs-6">Finished</span>
                 @elseif(strtolower((string)$ticket->status) == 'closed')
                     <span class="badge bg-secondary px-3 py-2 fs-6">Closed</span>
                 @else
                     <span class="badge bg-info px-3 py-2 fs-6">{{ \App\Models\Ticket::statusLabel($ticket->status) }}</span>
+                @endif
+
+                @if($ticket->reopening_requested)
+                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning px-3 py-2">
+                        Reopening: {{ ucwords(str_replace('_', ' ', (string) ($ticket->reopen_status ?? 'pending_review'))) }}
+                    </span>
                 @endif
 
                 @php
@@ -44,20 +53,20 @@
         </div>
 
         <div class="d-flex align-items-center gap-2">
-            @if(\App\Support\TicketAccess::canManage())
+            @if(\App\Support\TicketAccess::canManage($ticket))
             <a href="{{ route('tickets.edit', $ticket->id) }}" class="btn btn-outline-primary rounded-pill px-3 shadow-sm">
                 <i class="bx bx-edit me-1"></i> Edit Ticket
             </a>
             @endif
 
             <!-- Log Time Modal Trigger -->
-            @if($ticket->project_id && (\App\Support\TicketAccess::canManage() || (int) $ticket->agent_id === (int) auth()->id()))
+            @if($ticket->project_id && (\App\Support\TicketAccess::canManage($ticket) || (int) $ticket->agent_id === (int) auth()->id()))
             <button type="button" class="btn btn-primary rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#logTimeModal">
                 <i class="bx bx-time me-1"></i> Log Time (Timesheet)
             </button>
             @endif
 
-            @if(\App\Support\TicketAccess::canManage())
+            @if(\App\Support\TicketAccess::canManage($ticket))
                 <!-- Reopen Ticket Modal Trigger -->
                 <button type="button" class="btn btn-outline-danger rounded-pill px-3 shadow-sm" data-bs-toggle="modal" data-bs-target="#reopenTicketModal">
                     <i class="bx bx-redo me-1"></i> Reopen Ticket
@@ -73,6 +82,18 @@
     @if(session('success'))
         <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm mb-4" role="alert">
             <i class="bx bx-check-circle me-2 fs-5 align-middle"></i> {{ session('success') }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    @endif
+    @if(session('error'))
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm mb-4" role="alert">
+            <i class="bx bx-error-circle me-2 fs-5 align-middle"></i> {{ session('error') }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    @endif
+    @if($errors->any())
+        <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm mb-4" role="alert">
+            <i class="bx bx-error-circle me-2 fs-5 align-middle"></i> {{ $errors->first() }}
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     @endif
@@ -118,6 +139,17 @@
                         {{ $ticket->description }}
                     </div>
 
+                    @if($ticket->affected_url || $ticket->category)
+                        <div class="d-flex flex-wrap gap-3 mb-3 small text-muted">
+                            @if($ticket->category)
+                                <span><strong>Category:</strong> {{ ucfirst($ticket->category) }}</span>
+                            @endif
+                            @if($ticket->affected_url)
+                                <span><strong>Affected URL:</strong> <a href="{{ $ticket->affected_url }}" target="_blank" rel="noopener noreferrer">{{ $ticket->affected_url }}</a></span>
+                            @endif
+                        </div>
+                    @endif
+
                     @if($ticket->attachment)
                         <div class="p-3 bg-white border rounded-3 d-flex align-items-center justify-content-between">
                             <div class="d-flex align-items-center gap-3">
@@ -129,13 +161,50 @@
                                     <small class="text-muted">Error Log / Bug Sheet Attachment for Developer</small>
                                 </div>
                             </div>
-                            <a href="{{ asset($ticket->attachment) }}" target="_blank" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                            <a href="{{ route('tickets.attachment', $ticket->id) }}" class="btn btn-sm btn-outline-primary rounded-pill px-3">
                                 <i class="bx bx-download me-1"></i> Download File
                             </a>
                         </div>
                     @endif
                 </div>
             </div>
+
+            <!-- Linked Development Tasks Card -->
+            @if($ticket->project_id)
+                <div class="card border-0 shadow-sm rounded-4 mb-4">
+                    <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
+                        <h5 class="fw-bold mb-0 text-dark"><i class="bx bx-task text-primary me-2"></i> Linked Development Tasks ({{ $ticket->tasks->count() }})</h5>
+                        @if(\App\Support\TicketAccess::canManage($ticket))
+                            <div class="d-flex gap-2">
+                                <a href="{{ route('project-members.create', $ticket->project_id) }}" class="btn btn-sm btn-outline-secondary rounded-pill px-3">
+                                    <i class="bx bx-user-plus me-1"></i> Add Member
+                                </a>
+                                <a href="{{ route('tasks.create', ['project_id' => $ticket->project_id, 'ticket_id' => $ticket->id]) }}" class="btn btn-sm btn-primary rounded-pill px-3">
+                                    <i class="bx bx-plus me-1"></i> Add Task for Ticket
+                                </a>
+                            </div>
+                        @endif
+                    </div>
+                    <div class="card-body p-4">
+                        @forelse($ticket->tasks as $linkedTask)
+                            <div class="d-flex align-items-center justify-content-between p-3 border rounded-3 mb-2">
+                                <div>
+                                    <a href="{{ route('tasks.show', $linkedTask->id) }}" class="fw-bold text-dark text-decoration-none">{{ $linkedTask->heading }}</a>
+                                    <div class="small text-muted">
+                                        Assignees: {{ $linkedTask->users->pluck('name')->implode(', ') ?: 'Unassigned' }}
+                                        @if($linkedTask->due_date)
+                                            &bull; Due {{ \Carbon\Carbon::parse($linkedTask->due_date)->format('d M Y') }}
+                                        @endif
+                                    </div>
+                                </div>
+                                <span class="badge bg-{{ $linkedTask->status === 'completed' ? 'success' : 'info' }} text-uppercase">{{ str_replace('_', ' ', $linkedTask->status) }}</span>
+                            </div>
+                        @empty
+                            <p class="text-muted mb-0">No development tasks linked to this ticket yet.</p>
+                        @endforelse
+                    </div>
+                </div>
+            @endif
 
             <!-- Time Logged / Timesheet Summary Card -->
             <div class="card border-0 shadow-sm rounded-4 mb-4">
@@ -181,12 +250,18 @@
                             </div>
                             <div class="flex-grow-1">
                                 <div class="d-flex align-items-center justify-content-between mb-1">
-                                    <h6 class="fw-bold mb-0 text-dark">{{ $reply->user->name ?? 'User' }} <span class="badge bg-light text-secondary ms-2 small">{{ ucfirst($reply->user->role ?? 'user') }}</span></h6>
+                                    <h6 class="fw-bold mb-0 text-dark">
+                                        {{ $reply->user->name ?? 'User' }}
+                                        <span class="badge bg-light text-secondary ms-2 small">{{ ucfirst($reply->user->role ?? 'user') }}</span>
+                                        @if($reply->is_internal)
+                                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning ms-1 small">Internal Note</span>
+                                        @endif
+                                    </h6>
                                     <small class="text-muted">{{ $reply->created_at->diffForHumans() }}</small>
                                 </div>
                                 <p class="text-secondary mb-2" style="white-space: pre-line;">{{ $reply->message }}</p>
                                 @if($reply->attachment)
-                                    <a href="{{ asset($reply->attachment) }}" target="_blank" class="btn btn-sm btn-light border rounded-pill">
+                                    <a href="{{ route('tickets.attachment', ['id' => $ticket->id, 'reply_id' => $reply->id]) }}" class="btn btn-sm btn-light border rounded-pill">
                                         <i class="bx bx-paperclip me-1 text-primary"></i> {{ basename($reply->attachment) }}
                                     </a>
                                 @endif
@@ -202,6 +277,12 @@
                         <div class="mb-3">
                             <label class="form-label fw-semibold text-dark">Add Update / Comment</label>
                             <textarea name="message" class="form-control rounded-3" rows="3" placeholder="Type status update, developer notes, or client response..." required></textarea>
+                        </div>
+                        <div class="form-check mb-3">
+                            <input class="form-check-input" type="checkbox" value="1" id="replyIsInternal" name="is_internal">
+                            <label class="form-check-label small text-muted" for="replyIsInternal">
+                                Mark as internal team note (hidden from Client Portal)
+                            </label>
                         </div>
                         <div class="d-flex align-items-center justify-content-between gap-3">
                             <input type="file" name="attachment" class="form-control form-control-sm w-auto" />
@@ -255,8 +336,125 @@
                 </div>
             </div>
 
+            <!-- Admin / HR Project Reopening Governance -->
+            @if(\App\Support\TicketAccess::isAdminOrHr() && $ticket->reopening_requested)
+            <div class="card border-0 shadow-sm rounded-4 mb-4">
+                <div class="card-header bg-white border-bottom py-3 d-flex align-items-center justify-content-between">
+                    <h5 class="fw-bold mb-0 text-dark"><i class="bx bx-shield-quarter text-warning me-2"></i> Reopening Approval</h5>
+                    <span class="badge bg-warning-subtle text-warning-emphasis border">{{ ucwords(str_replace('_', ' ', (string) ($ticket->reopen_status ?? 'pending_review'))) }}</span>
+                </div>
+                <div class="card-body p-4">
+                    @if($ticket->reviewer)
+                        <div class="small text-muted mb-2">
+                            Reviewed by <strong>{{ $ticket->reviewer->name }}</strong>
+                            @if($ticket->reopen_reviewed_at) on {{ $ticket->reopen_reviewed_at->format('d M Y, h:i A') }} @endif
+                        </div>
+                    @endif
+                    @if($ticket->reopen_review_note)
+                        <div class="p-2 bg-light rounded-3 small mb-3 border">{{ $ticket->reopen_review_note }}</div>
+                    @endif
+
+                    @if(in_array($ticket->reopen_status, ['pending_review', 'more_info_requested'], true))
+                        <form method="POST" action="{{ route('tickets.reopen-review', $ticket->id) }}" class="mb-3">
+                            @csrf
+                            <input type="hidden" name="decision" value="approve">
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Approval / Forwarding Note (Optional)</label>
+                                <textarea name="note" class="form-control form-control-sm" rows="2" placeholder="Optional note for PM / team..."></textarea>
+                            </div>
+                            <button type="submit" class="btn btn-success w-100 rounded-3 fw-semibold">
+                                <i class="bx bx-check-circle me-1"></i> Approve &amp; Reopen Project
+                            </button>
+                        </form>
+
+                        <form method="POST" action="{{ route('tickets.reopen-review', $ticket->id) }}" class="mb-3">
+                            @csrf
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Feedback / Reason (Required for Request Info or Reject)</label>
+                                <textarea name="note" class="form-control form-control-sm" rows="2" required placeholder="Explain what info is needed or why rejected..."></textarea>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button type="submit" name="decision" value="request_info" class="btn btn-outline-warning btn-sm flex-fill">Request Info</button>
+                                <button type="submit" name="decision" value="reject" class="btn btn-outline-danger btn-sm flex-fill">Reject Request</button>
+                            </div>
+                        </form>
+                    @endif
+                </div>
+            </div>
+            @endif
+
+            <!-- PM Assignment / Reassignment Card (Admin & HR) -->
+            @if(\App\Support\TicketAccess::isAdminOrHr() && $ticket->project)
+            <div class="card border-0 shadow-sm rounded-4 mb-4">
+                <div class="card-header bg-white border-bottom py-3">
+                    <h5 class="fw-bold mb-0 text-dark"><i class="bx bx-user-pin text-primary me-2"></i> Project Manager Handover</h5>
+                </div>
+                <div class="card-body p-4">
+                    @if($pmNeedsReassignment)
+                        <div class="alert alert-warning small rounded-3">
+                            <strong>PM Reassignment Required:</strong>
+                            @if($ticket->project->projectManager)
+                                Previous PM <strong>{{ $ticket->project->projectManager->name }}</strong> is inactive/resigned. Assign an active Project Manager to proceed.
+                            @else
+                                No active Project Manager is assigned to this project.
+                            @endif
+                        </div>
+                    @elseif($ticket->forwardedPm)
+                        <div class="small text-muted mb-3">
+                            Active PM: <strong class="text-dark">{{ $ticket->forwardedPm->name }}</strong>
+                            @if($ticket->forwarded_to_pm_at)
+                                <br>Forwarded {{ $ticket->forwarded_to_pm_at->diffForHumans() }}
+                            @endif
+                        </div>
+                    @endif
+
+                    <form method="POST" action="{{ route('tickets.reassign-pm', $ticket->id) }}">
+                        @csrf
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold">Assign Active Project Manager</label>
+                            <select name="project_manager_id" class="form-select form-select-sm" required>
+                                <option value="">-- Select Active Staff --</option>
+                                @foreach($eligibleManagers as $mgr)
+                                    <option value="{{ $mgr->id }}" @selected((int) ($ticket->forwarded_to_pm_id ?: $ticket->project?->project_manager_id) === (int) $mgr->id)>
+                                        {{ $mgr->name }} ({{ ucfirst($mgr->role) }})
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="mb-2">
+                            <input type="text" name="reason" class="form-control form-control-sm" placeholder="Reason for assignment / handover">
+                        </div>
+                        <button type="submit" class="btn btn-outline-primary btn-sm w-100 rounded-3 fw-semibold">
+                            <i class="bx bx-transfer me-1"></i> Assign Active PM &amp; Forward
+                        </button>
+                    </form>
+                </div>
+            </div>
+            @endif
+
+            <!-- Ready for Client Verification Card -->
+            @if(\App\Support\TicketAccess::canManage($ticket) && in_array($ticket->status, ['open', 'in_progress', 'reopened', 'pending', 'resolved'], true))
+            <div class="card border-0 shadow-sm rounded-4 mb-4">
+                <div class="card-header bg-white border-bottom py-3">
+                    <h5 class="fw-bold mb-0 text-dark"><i class="bx bx-check-shield text-success me-2"></i> Client Verification</h5>
+                </div>
+                <div class="card-body p-4">
+                    <form method="POST" action="{{ route('tickets.ready-verification', $ticket->id) }}">
+                        @csrf
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold">Verification Summary for Client (Optional)</label>
+                            <textarea name="summary" class="form-control form-control-sm" rows="2" placeholder="Describe what was fixed and what the client should verify..."></textarea>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-sm w-100 rounded-3 fw-semibold">
+                            <i class="bx bx-check-double me-1"></i> Mark Ready for Client Verification
+                        </button>
+                    </form>
+                </div>
+            </div>
+            @endif
+
             <!-- Assigned Employee & Ticket Management Card -->
-            @if(\App\Support\TicketAccess::canManage())
+            @if(\App\Support\TicketAccess::canManage($ticket))
             <div class="card border-0 shadow-sm rounded-4 mb-4">
                 <div class="card-header bg-white border-bottom py-3">
                     <h5 class="fw-bold mb-0 text-dark"><i class="bx bx-user-check text-success me-2"></i> Assigned Employee</h5>

@@ -4,13 +4,15 @@
 
 @section('content')
 @php
-    $isAdmin = in_array(strtolower((string) auth()->user()?->role), ['admin', 'manager', 'hr'], true);
-    $isEmployee = auth()->user()?->role === 'employee';
+    $isAdmin = in_array(strtolower((string) auth()->user()?->role), ['admin', 'manager', 'hr'], true)
+        || ((int) $project->project_manager_id === (int) auth()->id() && auth()->user()?->isWorkforceActive());
+    $isEmployee = in_array(strtolower((string) auth()->user()?->role), ['employee', 'developer', 'dev'], true);
     $statusOptions = [
         'pending' => 'Pending',
         'not started' => 'Not Started',
         'in progress' => 'In Progress',
         'on hold' => 'On Hold',
+        'reopened' => 'Reopened',
         'completed' => 'Completed',
         'delayed' => 'Delayed',
     ];
@@ -106,6 +108,72 @@
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         @endif
+        @if(session('error'))
+            <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                <i class="fas fa-exclamation-triangle me-2"></i> {{ session('error') }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        @endif
+
+        @if(strtolower((string) $project->status) === 'reopened' || ($project->reopenings && $project->reopenings->count() > 0))
+            <div class="overview-card mb-4 border-warning">
+                <div class="overview-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <div class="header-icon"><i class="fas fa-redo text-warning"></i></div>
+                        <h2>Reopening Cycles &amp; PM Governance</h2>
+                        @if($project->reopen_count > 0)
+                            <span class="badge bg-warning-subtle text-warning-emphasis border">Cycle #{{ $project->reopen_count }}</span>
+                        @endif
+                    </div>
+                    @if($isAdmin && strtolower((string) $project->status) === 'reopened')
+                        <form method="POST" action="{{ route('projects.close-reopened', $project->id) }}" class="d-flex align-items-center gap-2">
+                            @csrf
+                            <input type="text" name="closure_notes" class="form-control form-control-sm" placeholder="Closure summary (optional)">
+                            <button type="submit" class="btn btn-success btn-sm text-nowrap">
+                                <i class="fas fa-check-double me-1"></i> Complete &amp; Re-Close Project
+                            </button>
+                        </form>
+                    @endif
+                </div>
+                <div class="overview-card-body">
+                    <div class="d-flex flex-wrap gap-4 mb-3 small">
+                        <div>
+                            <span class="text-muted">Active Project Manager:</span>
+                            @if($project->projectManager)
+                                <strong>{{ $project->projectManager->name }}</strong>
+                                @if(!$project->projectManager->isWorkforceActive())
+                                    <span class="badge bg-danger-subtle text-danger ms-1">Inactive / Resigned (Reassignment Required)</span>
+                                @endif
+                            @else
+                                <span class="text-danger fw-semibold">Unassigned</span>
+                            @endif
+                        </div>
+                        @if($project->original_completed_at)
+                            <div><span class="text-muted">Original Completed:</span> <strong>{{ $project->original_completed_at->format('d M Y') }}</strong></div>
+                        @endif
+                        @if($project->last_reopened_at)
+                            <div><span class="text-muted">Last Reopened:</span> <strong>{{ $project->last_reopened_at->format('d M Y, h:i A') }}</strong></div>
+                        @endif
+                    </div>
+                    @if($project->reopenings && $project->reopenings->count() > 0)
+                        <div class="list-group list-group-flush">
+                            @foreach($project->reopenings->take(5) as $cycle)
+                                <div class="list-group-item px-0 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                <div>
+                                    <strong>Cycle #{{ $cycle->reopen_cycle_number }}</strong>
+                                    @if($cycle->ticket)
+                                            &bull; <a href="{{ route('tickets.show', $cycle->ticket->id) }}">{{ $cycle->ticket->reference_code }}: {{ $cycle->ticket->subject }}</a>
+                                        @endif
+                                        <div class="small text-muted">{{ $cycle->reason }}</div>
+                                    </div>
+                                    <span class="badge bg-{{ $cycle->status === 'closed' ? 'success' : 'warning text-dark' }} text-uppercase">{{ $cycle->status }}</span>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+            </div>
+        @endif
 
         {{-- Row 1: Project Details & Assigned Members --}}
         <div class="row g-4 mb-4">
@@ -153,6 +221,19 @@
                                     <span class="project-priority-pill priority-{{ $project->priority ?? 'medium' }}">
                                         {{ $priorityOptions[$project->priority ?? 'medium'] ?? ucfirst($project->priority ?? 'medium') }}
                                     </span>
+                                </dd>
+                            </div>
+                            <div class="dl-row">
+                                <dt>Project Manager</dt>
+                                <dd>
+                                    @if($project->projectManager)
+                                        {{ $project->projectManager->name }}
+                                        @if(! $project->projectManager->isWorkforceActive())
+                                            <span class="badge bg-danger-subtle text-danger border ms-1">Inactive / Resigned</span>
+                                        @endif
+                                    @else
+                                        <span class="text-muted">Not assigned</span>
+                                    @endif
                                 </dd>
                             </div>
                             <div class="dl-row">

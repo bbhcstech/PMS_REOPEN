@@ -27,6 +27,19 @@ class EnsureModuleAccess
 
         $routeName = (string) $request->route()?->getName();
 
+        // Clients may only enter the dedicated Client Portal routes (/client/*).
+        if ($user->normalizedRole() === 'client') {
+            if (in_array($routeName, ['login', 'logout', 'logout.get', 'dashboard'], true)
+                || str_starts_with($routeName, 'client.')
+                || str_starts_with($routeName, 'client-invite.')) {
+                return $next($request);
+            }
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['error' => 'Unauthorized for client accounts.'], 403);
+            }
+            abort(403, 'Unauthorized for client accounts.');
+        }
+
         // Administrators must always be able to repair their company's access settings.
         if (in_array($user->normalizedRole(), ['admin', 'superadmin'], true)
             && (str_starts_with($routeName, 'admin.modules.') || str_starts_with($routeName, 'admin.role-permissions.'))) {
@@ -77,6 +90,14 @@ class EnsureModuleAccess
             // Only company administrators retain authority to manage access.
             if (in_array(strtolower((string) $user->role), ['admin', 'administrator', 'superadmin'], true)) {
                 return $next($request);
+            }
+
+            // Clients may only enter the dedicated Client Portal routes (/client/*).
+            if ($user->normalizedRole() === 'client') {
+                if ($request->expectsJson() || $request->ajax()) {
+                    return response()->json(['error' => 'Unauthorized for client accounts.'], 403);
+                }
+                abort(403, 'Unauthorized for client accounts.');
             }
 
             $permission = self::permissionForRequest($request, $routeName, $permission);

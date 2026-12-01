@@ -19,9 +19,12 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->redirectTo(
-            guests: '/login',
+            guests: fn (\Illuminate\Http\Request $request) => $request->is('client*') ? '/client/login' : '/login',
             users: function (\Illuminate\Http\Request $request) {
                 $user = auth()->user();
+                if ($user && strtolower((string) ($user->role ?? '')) === 'client') {
+                    return route('client.dashboard');
+                }
                 if ($user?->company_staff_role_id) return route('dashboard');
                 if ($user && (
                     (method_exists($user, 'isDeveloper') && $user->isDeveloper()) ||
@@ -61,6 +64,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'developer.access' => \App\Http\Middleware\EnsureDeveloperAccess::class,
             'platform.superadmin' => \App\Http\Middleware\EnsurePlatformSuperAdmin::class,
             'subscription.active' => \App\Http\Middleware\EnsureCompanySubscriptionActive::class,
+            'client.access' => \App\Http\Middleware\EnsureClientAccess::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {

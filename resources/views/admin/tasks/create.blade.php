@@ -111,6 +111,20 @@ html.layout-navbar-fixed .layout-wrapper .layout-page { padding-top: 0 !importan
                         </div>
                     @endif
 
+                    @if(!empty($selectedTicketId) || (isset($projectTickets) && $projectTickets->count() > 0))
+                        <div class="col-md-6">
+                            <label>Related Support Ticket (Optional)</label>
+                            <select name="ticket_id" class="form-select">
+                                <option value="">-- None --</option>
+                                @foreach(($projectTickets ?? collect()) as $tkt)
+                                    <option value="{{ $tkt->id }}" @selected((string) old('ticket_id', $selectedTicketId ?? '') === (string) $tkt->id)>
+                                        {{ $tkt->reference_code }} - {{ \Illuminate\Support\Str::limit($tkt->subject, 60) }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+
                     <div class="col-md-3">
                         <label>Start Date <span class="text-danger">*</span></label>
                         <input type="date" name="start_date" class="form-control" value="{{ now()->format('Y-m-d') }}" required>

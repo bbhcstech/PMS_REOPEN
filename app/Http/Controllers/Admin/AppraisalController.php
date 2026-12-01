@@ -4,9 +4,9 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\{Appraisal, User};
-use App\Services\{AppraisalMetrics, AppraisalPolicy, WorkforceAccess};
+use App\Services\{AppraisalMetrics, AppraisalPolicy, TenantScope, WorkforceAccess};
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\{DB, Schema};
 
 class AppraisalController extends Controller
 {
@@ -69,10 +69,104 @@ class AppraisalController extends Controller
         return $this->store($request);
     }
 
-    public function saveBehaviour(Request $request)
+    private function authorizeUnderMeActor(): User
     {
         $actor = $this->actor();
-        abort_unless(app(AppraisalPolicy::class)->canManage($actor), 403, 'Only appraisal reviewers may enter ratings.');
+        abort_if(
+            TenantScope::isPlatformAdmin()
+            || WorkforceAccess::isAdmin($actor)
+            || WorkforceAccess::isHr($actor)
+            || $actor->normalizedRole() === 'client'
+            || $actor->archived_at
+            || $actor->is_active === false
+            || $actor->login_allowed === false,
+            403,
+            'This workspace does not have access to Employee Under me.'
+        );
+
+        return $actor;
+    }
+
+    private function subordinatesQuery(User $actor)
+    {
+        $hasStaffRoleCol = Schema::connection('tenant')->hasColumn('users', 'company_staff_role_id');
+        $query = User::where('company_id', $actor->company_id)
+            ->where('id', '!=', $actor->id)
+            ->whereHas('employeeDetail', fn ($detail) => $detail->where('reporting_to', $actor->id))
+            ->whereRaw("LOWER(COALESCE(role, '')) NOT IN (?, ?)", ['hr', 'client'])
+            ->where(fn ($q) => $q->where('is_active', true)->orWhereNull('is_active'));
+
+        if ($hasStaffRoleCol) {
+            $query->where(fn ($q) => $q->whereNotNull('company_staff_role_id')
+                ->orWhereRaw("LOWER(COALESCE(role, '')) NOT IN (?, ?, ?)", ['admin', 'administrator', 'superadmin']));
+        } else {
+            $query->whereRaw("LOWER(COALESCE(role, '')) NOT IN (?, ?, ?)", ['admin', 'administrator', 'superadmin']);
+        }
+
+        if (Schema::connection('tenant')->hasColumn('users', 'archived_at')) {
+            $query->whereNull('archived_at');
+        }
+
+        return $query;
+    }
+
+    private function resolvedPeriod(AppraisalPolicy $policy, Request $request): array
+    {
+        $selectedPeriod = (string) $request->get('period', $policy->currentPeriod());
+        $policy->periodDates($selectedPeriod);
+        $periods = $policy->periods();
+        if (!in_array($selectedPeriod, $periods, true)) {
+            $selectedPeriod = $policy->currentPeriod();
+        }
+
+        return [$selectedPeriod, $periods];
+    }
+
+    public function underMe(Request $request)
+    {
+        $actor = $this->authorizeUnderMeActor();
+        $policy = app(AppraisalPolicy::class);
+        [$selectedPeriod, $periods] = $this->resolvedPeriod($policy, $request);
+        $settings = $policy->settings();
+        $search = trim((string) $request->get('search', ''));
+
+        $employeesQuery = $this->subordinatesQuery($actor)
+            ->with(['employeeDetail.designation', 'employeeDetail.department']);
+        if ($search !== '') {
+            $employeesQuery->where(fn ($q) => $q->where('name', 'like', '%'.$search.'%')
+                ->orWhere('email', 'like', '%'.$search.'%')
+                ->orWhere('designation', 'like', '%'.$search.'%'));
+        }
+
+        $employees = $employeesQuery->orderBy('name')->get();
+        $employeeIds = $employees->pluck('id')->all();
+        $appraisals = $employeeIds
+            ? Appraisal::with(['employee', 'evaluator'])
+                ->where('company_id', $actor->company_id)
+                ->whereIn('employee_id', $employeeIds)
+                ->where('appraisal_period', $selectedPeriod)
+                ->get()
+            : collect();
+
+        return view('admin.appraisal.under-me', compact('employees', 'appraisals', 'selectedPeriod', 'periods', 'settings'));
+    }
+
+    public function saveSubordinateBehaviour(Request $request)
+    {
+        $actor = $this->authorizeUnderMeActor();
+        $policy = app(AppraisalPolicy::class);
+        $data = $this->validateBehaviourInput($request, $policy);
+
+        $employee = $this->subordinatesQuery($actor)->whereKey($data['employee_id'])->first();
+        abort_unless($employee, 403, 'You can only submit cultural behavioural appraisals for employees reporting to you.');
+
+        $this->persistBehaviourRatings($actor, $employee, $data, $policy, null, true);
+
+        return back()->with('success', 'Cultural behavioural appraisal saved and synced to Appraisal.');
+    }
+
+    private function validateBehaviourInput(Request $request, AppraisalPolicy $policy): array
+    {
         $data = $request->validate([
             'employee_id' => ['required', 'integer'], 'appraisal_period' => ['required', 'string', 'max:30'],
             'teamwork_score' => ['required', 'numeric', 'between:1,10'],
@@ -80,22 +174,40 @@ class AppraisalController extends Controller
             'punctuality_score' => ['required', 'numeric', 'between:1,10'],
             'behaviour_remarks' => ['required', 'string', 'max:5000'],
         ]);
-        $policy = app(AppraisalPolicy::class);
         $policy->periodDates($data['appraisal_period']);
-        $employee = User::where('company_id', $actor->company_id)->findOrFail($data['employee_id']);
-        $behaviour = $policy->behaviourScore([$data['teamwork_score'], $data['communication_score'], $data['punctuality_score']]);
-        DB::connection('tenant')->transaction(function () use ($actor, $employee, $data, $policy, $behaviour) {
+
+        return $data;
+    }
+
+    private function persistBehaviourRatings(
+        User $actor,
+        User $employee,
+        array $data,
+        AppraisalPolicy $policy,
+        ?callable $authorizeRecord = null,
+        bool $lockApproved = false
+    ): Appraisal {
+        $settings = $policy->settings();
+        $behaviour = $policy->behaviourScore([
+            $data['teamwork_score'],
+            $data['communication_score'],
+            $data['punctuality_score'],
+        ], $settings);
+
+        return DB::connection('tenant')->transaction(function () use ($actor, $employee, $data, $policy, $settings, $behaviour, $authorizeRecord, $lockApproved) {
             User::where('company_id', $actor->company_id)->whereKey($employee->id)->lockForUpdate()->firstOrFail();
             $record = Appraisal::withTrashed()->where('company_id', $actor->company_id)
                 ->where('employee_id', $employee->id)->where('appraisal_period', $data['appraisal_period'])->first();
-            $this->authorizeEmployee($actor, $employee, $record ? 'edit' : 'create');
+            if ($authorizeRecord) {
+                $authorizeRecord($record);
+            }
             abort_if($record?->trashed(), 422, 'This appraisal was deleted. Restore it through the full appraisal evaluation before editing ratings.');
+            abort_if($lockApproved && $record?->status === 'approved', 422, 'This appraisal has already been approved and cannot be modified here.');
             // Existing work/attendance evidence is preserved. New rows use recorded metrics.
             $record ??= new Appraisal(array_merge(app(AppraisalMetrics::class)->calculate($employee, $data['appraisal_period']), [
                 'company_id' => $actor->company_id, 'employee_id' => $employee->id,
                 'appraisal_period' => $data['appraisal_period'],
             ]));
-            $settings = $policy->settings();
             $record->fill(collect($data)->only(['teamwork_score', 'communication_score', 'punctuality_score', 'behaviour_remarks'])->all());
             $record->fill([
                 'behaviour_score' => $behaviour,
@@ -104,7 +216,27 @@ class AppraisalController extends Controller
                 'recommended_increment_percent' => null, 'policy_snapshot' => $settings,
                 'recommendation' => 'Complete the appraisal review before approval.',
             ])->save();
+
+            return $record;
         });
+    }
+
+    public function saveBehaviour(Request $request)
+    {
+        $actor = $this->actor();
+        $policy = app(AppraisalPolicy::class);
+        abort_unless($policy->canManage($actor), 403, 'Only appraisal reviewers may enter ratings.');
+        $data = $this->validateBehaviourInput($request, $policy);
+        $employee = User::where('company_id', $actor->company_id)->findOrFail($data['employee_id']);
+
+        $this->persistBehaviourRatings(
+            $actor,
+            $employee,
+            $data,
+            $policy,
+            fn (?Appraisal $record) => $this->authorizeEmployee($actor, $employee, $record ? 'edit' : 'create')
+        );
+
         return back()->with('appraisal_tab', 'behaviour')->with('success', 'Behaviour ratings saved. Complete and approve the appraisal review to finalize the overall grade and salary recommendation.');
     }
 

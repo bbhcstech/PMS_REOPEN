@@ -207,6 +207,21 @@
                             </div>
                         </div>
 
+                        <!-- Project Manager (Optional) -->
+                        <div class="form-group">
+                            <label class="form-label">
+                                <i class="fas fa-user-shield"></i> Project Manager
+                            </label>
+                            <select name="project_manager_id" id="project_manager_id" class="form-control">
+                                <option value="">Unassigned</option>
+                                @foreach(($managers ?? $users) as $mgr)
+                                    <option value="{{ $mgr->id }}" {{ (string) old('project_manager_id', $project->project_manager_id) === (string) $mgr->id ? 'selected' : '' }}>
+                                        {{ $mgr->name }} ({{ ucfirst($mgr->role ?? 'staff') }})
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+
                         <!-- Project Summary -->
                         <div class="form-group full-width">
                             <label class="form-label">

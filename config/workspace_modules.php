@@ -120,6 +120,7 @@ $modules['recruitment']['route_prefixes'] = ['recruitment'];
 // (e.g. the job requirement PDF that staff download to share for referrals).
 $modules['recruitment']['view_routes'] = ['recruitment.download'];
 $modules['appraisal']['route_prefixes'] = ['appraisal'];
+$modules['appraisal']['route_names'] = ['employee-under-me.index'];
 $modules['leads-contacts']['route_prefixes'] = ['leads.contacts'];
 $modules['company-complaints']['route_prefixes'] = ['admin.company-complaints'];
 $modules['tickets']['route_prefixes'] = ['tickets', 'ticket-groups'];

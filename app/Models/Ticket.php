@@ -37,6 +37,9 @@ class Ticket extends TenantModel
     }
 
     protected $fillable = [
+        'company_id',
+        'ticket_code',
+        'client_id',
         'requester_id',
         'requester_type',
         'requester_name',
@@ -44,6 +47,8 @@ class Ticket extends TenantModel
         'agent_id',
         'project_id',
         'affected_module',
+        'affected_url',
+        'category',
         'type',
         'type_id',
         'subject',
@@ -53,8 +58,63 @@ class Ticket extends TenantModel
         'deadline',
         'channel',
         'tags',
-        'status'
+        'status',
+        'reopening_requested',
+        'reopen_status',
+        'reopen_reviewed_by',
+        'reopen_reviewed_at',
+        'reopen_review_note',
+        'forwarded_to_pm_id',
+        'forwarded_to_pm_at',
+        'ready_for_client_verification_at',
+        'client_confirmed_at',
+        'client_resolution_status',
+        'client_resolution_note',
+        'closed_at',
     ];
+
+    protected $casts = [
+        'reopening_requested' => 'boolean',
+        'reopen_reviewed_at' => 'datetime',
+        'forwarded_to_pm_at' => 'datetime',
+        'ready_for_client_verification_at' => 'datetime',
+        'client_confirmed_at' => 'datetime',
+        'closed_at' => 'datetime',
+    ];
+
+    public function getReferenceCodeAttribute(): string
+    {
+        if (! empty($this->ticket_code)) {
+            return $this->ticket_code;
+        }
+        $year = $this->created_at ? $this->created_at->format('Y') : now()->format('Y');
+        return 'TKT-' . $year . '-' . str_pad((string) $this->id, 4, '0', STR_PAD_LEFT);
+    }
+
+    public function clientRecord()
+    {
+        return $this->belongsTo(Client::class, 'client_id');
+    }
+
+    public function reviewer()
+    {
+        return $this->belongsTo(User::class, 'reopen_reviewed_by');
+    }
+
+    public function forwardedPm()
+    {
+        return $this->belongsTo(User::class, 'forwarded_to_pm_id');
+    }
+
+    public function tasks()
+    {
+        return $this->hasMany(Task::class, 'ticket_id');
+    }
+
+    public function reopeningRecord()
+    {
+        return $this->hasOne(ProjectReopening::class, 'ticket_id')->latestOfMany();
+    }
 
     public function project()
     {

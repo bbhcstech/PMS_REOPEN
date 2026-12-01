@@ -40,16 +40,22 @@ class ProjectController extends Controller
     ]);
 
     $viewer = auth()->user();
-    $isEmployee = $viewer?->role === 'employee';
+    $roleLower = strtolower((string) $viewer?->role);
+    $isEmployee = in_array($roleLower, ['employee', 'developer', 'dev'], true);
 
     $query = Project::with([
         'client',
+        'projectManager',
         'users.employeeDetail',
         'latestUpdate.employee',
     ])->withCount('tasks')->whereNull('deleted_at');
 
-    // The list's task modal is rendered only for employee roles.
-    if (strtolower((string) $viewer?->role) === 'employee') {
+    if ($viewer?->company_id) {
+        $query->where('company_id', $viewer->company_id);
+    }
+
+    // The list's task modal is rendered only for employee/developer roles.
+    if ($isEmployee) {
         $query->with(['tasks' => function ($q) use ($viewer, $isEmployee) {
             if ($isEmployee) {
                 $q->where(function ($taskScope) use ($viewer) {
@@ -64,6 +70,7 @@ class ProjectController extends Controller
     if ($isEmployee) {
         $query->where(function ($q) use ($viewer) {
             $q->whereHas('users', fn ($user) => $user->where('users.id', $viewer->id))
+              ->orWhere('project_manager_id', $viewer->id)
               ->orWhereHas('tasks', function ($t) use ($viewer) {
                   $t->where(function ($taskScope) use ($viewer) {
                       $taskScope->whereHas('assignees', fn ($assignees) => $assignees->where('users.id', $viewer->id))
@@ -146,6 +153,7 @@ class ProjectController extends Controller
 
 public function create(Request $request)
 {
+    \App\Services\ClientPortalSchema::ensure();
     abort_unless($this->canManageProjects(), 403);
 
     $selectedClientId = $request->query('client_id');
@@ -153,11 +161,23 @@ public function create(Request $request)
     $isClientFixed    = $selectedClient !== null;
 
     $clients        = Client::all();
-    $users = User::select('users.id', 'users.name', 'employee_details.employee_id')
-    ->join('employee_details', 'employee_details.user_id', '=', 'users.id')
-    ->where('users.role', 'employee')
-    ->orderBy('users.name')
-    ->get();
+    $users = User::with('employeeDetail')
+        ->select('users.id', 'users.name', 'users.role', 'users.status', 'users.login_allowed', 'users.archived_at', 'employee_details.employee_id', 'employee_details.resignation_date')
+        ->join('employee_details', 'employee_details.user_id', '=', 'users.id')
+        ->where('users.company_id', auth()->user()->company_id)
+        ->whereRaw('LOWER(users.role) <> ?', ['client'])
+        ->whereNull('users.archived_at')
+        ->orderBy('users.name')
+        ->get()
+        ->filter->isWorkforceActive()
+        ->values();
+    $managers = User::where('company_id', auth()->user()->company_id)
+        ->whereRaw('LOWER(role) <> ?', ['client'])
+        ->whereNull('archived_at')
+        ->orderBy('name')
+        ->get()
+        ->filter->isWorkforceActive()
+        ->values();
 
 
     $categories     = ProjectCategory::all();
@@ -201,6 +221,7 @@ public function create(Request $request)
     return view('admin.projects.create', compact(
         'clients',
         'users',
+        'managers',
         'categories',
         'departments',
         'designations',
@@ -215,11 +236,9 @@ public function create(Request $request)
     ));
 }
 
-
-
-
 public function store(Request $request)
 {
+    \App\Services\ClientPortalSchema::ensure();
     abort_unless($this->canManageProjects(), 403);
 
     Log::info('Project Request:', $request->all());
@@ -235,6 +254,7 @@ public function store(Request $request)
         'employee_ids.*' => 'integer|exists:users,id',
         'department_ids'   => 'required|array|min:1',
         'department_ids.*' => 'integer|exists:departments,id',
+        'project_manager_id' => ['nullable', 'integer', Rule::exists('tenant.users', 'id')->where('company_id', auth()->user()->company_id)],
         'currency_id' => 'nullable|integer|exists:tenant.currencies,id',
         'project_budget' => 'nullable|numeric',
         'hours_allocated' => 'nullable|numeric',
@@ -326,7 +346,24 @@ public function store(Request $request)
             'enable_miroboard' => $request->has('enable_miroboard') ? 1 : 0,
             'allow_client_notification' => $request->has('allow_client_notification') ? 1 : 0,
             'manual_timelog' => $request->has('manual_timelog') ? 1 : 0,
+            'project_manager_id' => $request->filled('project_manager_id') ? (int) $request->input('project_manager_id') : null,
         ]);
+
+        if ($project->project_manager_id) {
+            $pmUser = User::where('company_id', auth()->user()->company_id)->findOrFail($project->project_manager_id);
+            if (! $pmUser->isWorkforceActive()) {
+                throw new \InvalidArgumentException('Selected Project Manager is inactive or resigned.');
+            }
+            \App\Models\ProjectManagerAssignment::create([
+                'company_id' => $project->company_id,
+                'project_id' => $project->id,
+                'project_manager_id' => $pmUser->id,
+                'assigned_by' => auth()->id(),
+                'reassignment_reason' => 'Initial Project Manager assignment',
+                'is_active' => true,
+                'assigned_at' => now(),
+            ]);
+        }
 
         // file upload
         if ($request->hasFile('project_file')) {
@@ -375,17 +412,31 @@ public function store(Request $request)
 
 public function edit($id)
 {
+    \App\Services\ClientPortalSchema::ensure();
     abort_unless($this->canManageProjects(), 403);
 
-    $project = Project::with('users')->findOrFail($id);
+    $project = Project::with(['users', 'projectManager'])->findOrFail($id);
+    \App\Services\TenantScope::authorizeCompany($project->company_id);
 
     $clients        = Client::all();
     // eager-load employeeDetail to avoid N+1
-    $users = User::select('users.id', 'users.name', 'employee_details.employee_id')
-    ->join('employee_details', 'employee_details.user_id', '=', 'users.id')
-    ->where('users.role', 'employee')
-    ->orderBy('users.name')
-    ->get();
+    $users = User::with('employeeDetail')
+        ->select('users.id', 'users.name', 'users.role', 'users.status', 'users.login_allowed', 'users.archived_at', 'employee_details.employee_id', 'employee_details.resignation_date')
+        ->join('employee_details', 'employee_details.user_id', '=', 'users.id')
+        ->where('users.company_id', auth()->user()->company_id)
+        ->whereRaw('LOWER(users.role) <> ?', ['client'])
+        ->whereNull('users.archived_at')
+        ->orderBy('users.name')
+        ->get()
+        ->filter->isWorkforceActive()
+        ->values();
+    $managers = User::where('company_id', auth()->user()->company_id)
+        ->whereRaw('LOWER(role) <> ?', ['client'])
+        ->whereNull('archived_at')
+        ->orderBy('name')
+        ->get()
+        ->filter->isWorkforceActive()
+        ->values();
 
     $categories     = ProjectCategory::all();
     $departments    = Department::with('parent')->latest()->get();
@@ -399,6 +450,7 @@ public function edit($id)
         'project',
         'clients',
         'users',
+        'managers',
         'categories',
         'departments',
         'designations',
@@ -433,6 +485,7 @@ public function edit($id)
         'department_ids'   => 'sometimes|array|min:1',
         'department_ids.*' => 'integer|exists:departments,id',
         'currency_id'     => 'nullable|integer|exists:tenant.currencies,id',
+        'project_manager_id' => ['nullable', 'integer', Rule::exists('tenant.users', 'id')->where('company_id', auth()->user()->company_id)],
         'project_budget'  => 'nullable|numeric',
         'hours_allocated' => 'nullable|numeric',
         'priority'        => 'nullable|in:low,medium,high,critical',
@@ -526,6 +579,22 @@ public function edit($id)
             $project->departments()->sync($request->input('department_ids', []));
         }
 
+        if ($request->has('project_manager_id')) {
+            $newPmId = $request->filled('project_manager_id') ? (int) $request->input('project_manager_id') : null;
+            if ($newPmId && $newPmId !== (int) $project->project_manager_id) {
+                app(\App\Services\ProjectReopeningService::class)->assignProjectManager(
+                    $project,
+                    auth()->user(),
+                    $newPmId,
+                    null,
+                    'Updated from Project Edit'
+                );
+            } elseif ($newPmId === null) {
+                $project->project_manager_id = null;
+                $project->save();
+            }
+        }
+
         $project->load(['users', 'departments']);
         $this->recordProjectUpdate($project, $project->status, (int) ($project->completion_percent ?? 0), $project->remarks, auth()->id());
 
@@ -554,8 +623,10 @@ public function edit($id)
 
     public function show($id)
     {
+        \App\Services\ClientPortalSchema::ensure();
         $project = Project::with([
             'client',
+            'projectManager',
             'users.employeeDetail.designation',
             'tasks.assignees',
             'milestones',
@@ -565,7 +636,10 @@ public function edit($id)
             'projectNotes',
             'discussions.user',
             'timelogs.user',
-            'tickets'
+            'tickets.forwardedPm',
+            'reopenings.ticket',
+            'reopenings.approver',
+            'managerAssignments.projectManager',
         ])->findOrFail($id);
 
         $this->authorizeProjectAccess($project);
@@ -1018,6 +1092,7 @@ public function toggleStatus(Request $request, $id)
         'in progress',
         'on hold',
         'completed',
+        'reopened',
         'delayed',
     ];
 
@@ -1047,6 +1122,7 @@ public function toggleStatus(Request $request, $id)
         'complete'  => 'completed',
         'finished'  => 'completed',
         'done'      => 'completed',
+        'reopened'  => 'reopened',
         'delayed'   => 'delayed',
         'delay'     => 'delayed',
 
@@ -1194,26 +1270,64 @@ public function bulkDelete(Request $request)
     ]);
 }
 
-private function canManageProjects(): bool
+private function canManageProjects(?Project $project = null): bool
 {
-    return in_array(strtolower((string) auth()->user()?->role), ['admin', 'hr', 'manager'], true);
+    $user = auth()->user();
+    if (! $user || ! $user->company_id) {
+        return false;
+    }
+    if (in_array(strtolower((string) $user->role), ['admin', 'hr', 'manager'], true)) {
+        return true;
+    }
+    return $project
+        && (int) $project->project_manager_id === (int) $user->id
+        && $user->isWorkforceActive();
+}
+
+public function closeReopened(Request $request, $id)
+{
+    \App\Services\ClientPortalSchema::ensure();
+    $project = Project::findOrFail($id);
+    \App\Services\TenantScope::authorizeCompany($project->company_id);
+    abort_unless($this->canManageProjects($project), 403, 'Only Admin, HR, or the active Project Manager can re-close a reopened project.');
+
+    $validated = $request->validate([
+        'closure_notes' => 'nullable|string|max:1500',
+    ]);
+
+    try {
+        app(\App\Services\ProjectReopeningService::class)->closeReopenedProject(
+            $project,
+            auth()->user(),
+            $validated['closure_notes'] ?? null
+        );
+    } catch (\DomainException $e) {
+        return redirect()->back()->with('error', $e->getMessage());
+    }
+
+    return redirect()->back()->with('success', 'Reopened project verified and marked Completed.');
 }
 
 private function authorizeProjectAccess(Project $project): void
 {
     $user = auth()->user();
 
-    if (! $user) {
+    if (! $user || ! $user->company_id) {
         abort(403);
     }
 
-    if (in_array(strtolower((string) $user->role), ['admin', 'hr', 'manager'], true)) {
+    \App\Services\TenantScope::authorizeCompany($project->company_id);
+
+    if ($this->canManageProjects($project)) {
         return;
     }
 
-    if ($user->role === 'employee') {
-        $project->loadMissing('users:id');
-        abort_unless($project->users->contains('id', $user->id), 403);
+    if (in_array(strtolower((string) $user->role), ['employee', 'developer', 'dev'], true)) {
+        $project->loadMissing('users:id', 'tasks.assignees:id');
+        $inUsers = $project->users->contains('id', $user->id);
+        $inTasks = $project->tasks->contains(fn ($task) => $task->assignees->contains('id', $user->id)
+            || in_array((string) $user->id, explode(',', (string) $task->assigned_to), true));
+        abort_unless($inUsers || $inTasks, 403);
         return;
     }
 
@@ -1222,9 +1336,17 @@ private function authorizeProjectAccess(Project $project): void
 
 private function syncProjectAssignments(Project $project, array $employeeIds): void
 {
+    $existingIds = $project->users()->pluck('users.id')->map(fn ($id) => (int) $id)->all();
     $sync = [];
 
     foreach (collect($employeeIds)->filter()->unique() as $employeeId) {
+        $employeeId = (int) $employeeId;
+        if (! in_array($employeeId, $existingIds, true)) {
+            $candidate = User::where('company_id', $project->company_id)->find($employeeId);
+            if (! $candidate || strtolower((string) $candidate->role) === 'client' || ! $candidate->isWorkforceActive()) {
+                throw new \InvalidArgumentException('Inactive or resigned employees cannot be newly assigned to a project.');
+            }
+        }
         $sync[$employeeId] = [
             'assigned_by' => auth()->id(),
             'assigned_at' => now(),

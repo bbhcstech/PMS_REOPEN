@@ -701,6 +701,9 @@
                     @if($task->project)
                         &bull; <i class="bx bx-folder me-1 text-primary"></i> <a href="{{ route('projects.show', $task->project_id) }}" class="text-primary text-decoration-none fw-bold">{{ $task->project->name }}</a> ({{ $task->project->project_code }})
                     @endif
+                    @if($task->ticket)
+                        &bull; <i class="bx bx-support me-1 text-warning"></i> <a href="{{ route('tickets.show', $task->ticket_id) }}" class="text-decoration-none fw-bold">{{ $task->ticket->reference_code }}</a>
+                    @endif
                 </div>
             </div>
 

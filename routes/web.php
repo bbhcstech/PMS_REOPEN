@@ -65,3 +65,5 @@ require __DIR__.'/auth.php';
 require __DIR__.'/web/entry/platform-fallback.php';
 
 require __DIR__.'/web/entry/employee-invitations.php';
+
+require __DIR__.'/web/workspace/client-portal.php';

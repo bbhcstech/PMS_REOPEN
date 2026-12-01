@@ -29,6 +29,9 @@ class AuthenticatedSessionController extends Controller
             )) {
                 return redirect()->route('developer.dashboard');
             }
+            if ($user && strtolower((string) ($user->role ?? '')) === 'client') {
+                return redirect()->route('client.dashboard');
+            }
             if ($user && strtolower((string) ($user->role ?? '')) === 'superadmin') {
                 return redirect()->route('superadmin.dashboard');
             }
@@ -117,6 +120,10 @@ class AuthenticatedSessionController extends Controller
                 return redirect()->route('dashboard');
             }
             return redirect()->route('superadmin.dashboard');
+        }
+
+        if ($role === 'client') {
+            return redirect()->route('client.dashboard');
         }
 
         if ($role === 'employee') {

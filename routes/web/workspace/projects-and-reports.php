@@ -27,6 +27,7 @@ Route::delete('projects/{project}/force-delete', [ProjectController::class, 'for
 
 Route::resource('projects', ProjectController::class);
 Route::get('/projects/{project}', [ProjectController::class, 'show'])->name('projects.show');
+Route::post('/projects/{project}/close-reopened', [ProjectController::class, 'closeReopened'])->name('projects.close-reopened');
 
 // Project additional routes
 Route::post('/project-categories', [ProjectController::class, 'categorystore'])->name('project-categories.store');

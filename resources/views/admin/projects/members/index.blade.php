@@ -4,7 +4,8 @@
 
 @section('content')
 @php
-    $isAdmin = in_array(strtolower((string) auth()->user()?->role), ['admin', 'manager', 'hr'], true);
+    $isAdmin = in_array(strtolower((string) auth()->user()?->role), ['admin', 'manager', 'hr'], true)
+        || ((int) $project->project_manager_id === (int) auth()->id() && auth()->user()?->isWorkforceActive());
 @endphp
 
 <div class="project-members-page">
@@ -80,7 +81,12 @@
                                             @endif
                                         </div>
                                         <div>
-                                            <div class="member-name">{{ $member->name }}</div>
+                                            <div class="member-name">
+                                                {{ $member->name }}
+                                                @if(! $member->isWorkforceActive())
+                                                    <span class="badge bg-secondary-subtle text-secondary border ms-1">Inactive / Resigned</span>
+                                                @endif
+                                            </div>
                                             <small class="member-email">{{ $member->email ?? '' }}</small>
                                         </div>
                                     </div>

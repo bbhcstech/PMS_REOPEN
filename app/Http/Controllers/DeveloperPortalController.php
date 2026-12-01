@@ -588,6 +588,9 @@ class DeveloperPortalController extends Controller
                     if (Schema::connection('tenant')->hasTable('tasks')) {
                         DB::connection('tenant')->table('tasks')->where('id', $id)->update($updateData);
                     }
+                    if ($task->project_id) {
+                        \App\Models\Project::find($task->project_id)?->recalculateProgressAndStatus();
+                    }
                 }
             } catch (\Throwable $e) {}
         }

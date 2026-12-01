@@ -201,7 +201,7 @@ class DashboardController extends Controller
 
         // ✅ Client logic
         if ($userRole === 'client') {
-            return view('client-dashboard');
+            return redirect()->route('client.dashboard');
         }
 
         if ($userRole === 'manager') {
@@ -257,14 +257,14 @@ class DashboardController extends Controller
             ->join('project_user', 'projects.id', '=', 'project_user.project_id')
             ->where('project_user.user_id', $userId)
             ->where(function ($query) {
-                $query->where('projects.status', 'in progress')
+                $query->whereIn('projects.status', ['in progress', 'reopened'])
                       ->where(function ($sub) {
                           $sub->whereNull('projects.deadline') // allow no deadline
                                ->orWhere('projects.deadline', '>=', Carbon::today()); // not overdue
                       });
             })
             ->orWhere(function ($query) {
-                $query->where('projects.status', 'in progress')
+                $query->whereIn('projects.status', ['in progress', 'reopened'])
                       ->whereNotNull('projects.deadline')
                       ->where('projects.deadline', '<', Carbon::today()); // overdue
             })
@@ -275,7 +275,7 @@ class DashboardController extends Controller
             $inProgress = \DB::table('projects')
                 ->join('project_user', 'projects.id', '=', 'project_user.project_id')
                 ->where('project_user.user_id', $userId)
-                ->where('projects.status', 'in progress')
+                ->whereIn('projects.status', ['in progress', 'reopened'])
                 ->where(function ($q) {
                     $q->whereNull('projects.deadline')
                       ->orWhere('projects.deadline', '>=', Carbon::today());
@@ -288,7 +288,7 @@ class DashboardController extends Controller
                 $overdue = \DB::table('projects')
                 ->join('project_user', 'projects.id', '=', 'project_user.project_id')
                 ->where('project_user.user_id', $userId)
-                ->where('projects.status', 'in progress')
+                ->whereIn('projects.status', ['in progress', 'reopened'])
                 ->whereNotNull('projects.deadline')
                 ->where('projects.deadline', '<', Carbon::today())
                 ->select('projects.*')

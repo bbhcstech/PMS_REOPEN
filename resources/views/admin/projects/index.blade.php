@@ -6,13 +6,14 @@
 @php
     $userRole = strtolower((string) auth()->user()?->role);
     $isAdmin = in_array($userRole, ['admin', 'manager', 'hr'], true);
-    $isEmployee = $userRole === 'employee';
+    $isEmployee = in_array($userRole, ['employee', 'developer', 'dev'], true);
     $canManageProjectTemplates = in_array($userRole, ['admin', 'hr'], true);
     $statusOptions = [
         'pending' => 'Pending',
         'not started' => 'Not Started',
         'in progress' => 'In Progress',
         'on hold' => 'On Hold',
+        'reopened' => 'Reopened',
         'completed' => 'Completed',
         'delayed' => 'Delayed',
     ];

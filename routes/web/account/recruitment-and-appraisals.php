@@ -20,3 +20,7 @@ Route::post('/admin/hr/appraisal/behaviour', [\App\Http\Controllers\Admin\Apprai
 Route::put('/admin/hr/appraisal/{id}', [\App\Http\Controllers\Admin\AppraisalController::class, 'update'])->name('appraisal.update');
 Route::post('/admin/hr/appraisal/auto-calculate', [\App\Http\Controllers\Admin\AppraisalController::class, 'autoCalculate'])->name('appraisal.autoCalculate');
 Route::delete('/admin/hr/appraisal/{id}', [\App\Http\Controllers\Admin\AppraisalController::class, 'destroy'])->name('appraisal.destroy');
+
+// Employee Under Me (Direct Reports Cultural Behavioural Appraisal for non-Admin/non-HR workspaces)
+Route::get('/employee-under-me', [\App\Http\Controllers\Admin\AppraisalController::class, 'underMe'])->name('employee-under-me.index');
+Route::post('/employee-under-me/behaviour', [\App\Http\Controllers\Admin\AppraisalController::class, 'saveSubordinateBehaviour'])->name('employee-under-me.behaviour.save');

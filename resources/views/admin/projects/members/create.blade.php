@@ -30,6 +30,13 @@
                 </div>
             </div>
 
+            @if(session('error'))
+                <div class="alert alert-danger m-3">{{ session('error') }}</div>
+            @endif
+            @if($errors->any())
+                <div class="alert alert-danger m-3">{{ $errors->first() }}</div>
+            @endif
+
             <form action="{{ route('project-members.store', $project->id) }}" method="POST" class="member-form">
                 @csrf
 

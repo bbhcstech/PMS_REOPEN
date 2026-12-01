@@ -264,6 +264,13 @@
                 </div>
 
                 <div class="pms-cl-actions">
+                    <form method="POST" action="{{ route('clients.send-invite', $client->id) }}" class="d-inline">
+                        @csrf
+                        <button type="submit" class="pms-cl-btn-primary">
+                            <i class="bx bx-mail-send"></i>
+                            <span>Send Portal Activation Link</span>
+                        </button>
+                    </form>
                     <a href="{{ route('clients.edit', $client->id) }}" class="pms-cl-btn-warning">
                         <i class="bx bx-edit"></i>
                         <span>Edit Client</span>

@@ -319,6 +319,22 @@
                             @endif
                         </div>
 
+                        <!-- Project Manager (Optional) -->
+                        <div class="form-group">
+                            <label class="form-label">
+                                <i class="fas fa-user-shield"></i> Project Manager (Optional)
+                            </label>
+                            <select name="project_manager_id" id="project_manager_id" class="form-control">
+                                <option value="">Select Project Manager</option>
+                                @foreach(($managers ?? $users) as $mgr)
+                                    <option value="{{ $mgr->id }}" {{ (string) old('project_manager_id') === (string) $mgr->id ? 'selected' : '' }}>
+                                        {{ $mgr->name }} ({{ ucfirst($mgr->role ?? 'staff') }})
+                                    </option>
+                                @endforeach
+                            </select>
+                            <small class="form-hint">Used for future client ticket &amp; project reopening handovers.</small>
+                        </div>
+
                         <!-- Project Summary -->
                         <div class="form-group full-width">
                             <label class="form-label">

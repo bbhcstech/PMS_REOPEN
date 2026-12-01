@@ -22,6 +22,11 @@ class TicketActivity extends TenantModel
         'priority',
         'type',
         'content',
+        'is_client_visible',
+    ];
+
+    protected $casts = [
+        'is_client_visible' => 'boolean',
     ];
 
     public function user()
