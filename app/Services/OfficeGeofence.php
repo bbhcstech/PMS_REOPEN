@@ -6,6 +6,7 @@ use App\Models\AttendanceSetting;
 use App\Models\CompanySetting;
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 
 class OfficeGeofence
@@ -204,5 +205,157 @@ class OfficeGeofence
             'message' => null,
             'office' => $office,
         ];
+    }
+
+    /**
+     * Resolve an office street/city address to decimal coordinates without blocking offline environments.
+     */
+    public static function geocodeAddress(string $address): ?array
+    {
+        $normalized = trim((string) preg_replace('/\s+/', ' ', $address));
+        if (mb_strlen($normalized) < 3) {
+            return null;
+        }
+
+        $nominatimDown = false;
+        if ($hit = self::lookupNominatim($normalized, $nominatimDown)) {
+            return $hit;
+        }
+
+        if ($hit = self::lookupArcGis($normalized)) {
+            return $hit;
+        }
+
+        if ($nominatimDown) {
+            return null;
+        }
+
+        foreach (array_slice(self::buildAddressCandidates($normalized), 1, 3) as $candidate) {
+            if ($hit = self::lookupNominatim($candidate, $nominatimDown)) {
+                return $hit;
+            }
+            if ($nominatimDown) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    public static function buildAddressCandidates(string $address): array
+    {
+        $clean = trim((string) preg_replace('/\s+/', ' ', $address));
+        if ($clean === '') {
+            return [];
+        }
+
+        $candidates = [$clean];
+        $stripped = trim((string) preg_replace('/^(?:\d+(?:st|nd|rd|th)?\s+floor|floor\s*#?\d*|flat\s*#?\w*|suite\s*#?\w*|unit\s*#?\w*|[a-z0-9\s.-]*\bbldg\.?|[a-z0-9\s.-]*\bbuilding)\s*,\s*/i', '', $clean));
+        if ($stripped !== '' && $stripped !== $clean) {
+            $candidates[] = $stripped;
+        }
+
+        $parts = array_values(array_filter(array_map('trim', explode(',', $clean)), fn ($p) => $p !== ''));
+        for ($i = 1; $i < count($parts) && count($candidates) < 5; $i++) {
+            $slice = array_slice($parts, $i);
+            if (count($slice) >= 2 || preg_match('/\d{4,}/', $slice[0])) {
+                $candidates[] = implode(', ', $slice);
+            }
+        }
+
+        return array_values(array_unique($candidates));
+    }
+
+    private static function geocodeHttp()
+    {
+        $options = defined('CURL_IPRESOLVE_V4')
+            ? ['curl' => [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4]]
+            : [];
+
+        return Http::timeout(4)->connectTimeout(2)->withOptions($options);
+    }
+
+    private static function formatGeocodeHit(mixed $lat, mixed $lng, string $matchedAddress, string $source): ?array
+    {
+        if (! is_numeric($lat) || ! is_numeric($lng)) {
+            return null;
+        }
+        $latFloat = (float) $lat;
+        $lngFloat = (float) $lng;
+        if ($latFloat < -90 || $latFloat > 90 || $lngFloat < -180 || $lngFloat > 180) {
+            return null;
+        }
+
+        return [
+            'lat' => round($latFloat, 7),
+            'lng' => round($lngFloat, 7),
+            'matched_address' => trim($matchedAddress),
+            'source' => $source,
+        ];
+    }
+
+    private static function lookupNominatim(string $query, bool &$connectionFailed = false): ?array
+    {
+        try {
+            $response = self::geocodeHttp()
+                ->withHeaders([
+                    'User-Agent' => 'PMS-OfficeGeofence/1.0',
+                    'Accept-Language' => 'en',
+                ])
+                ->get('https://nominatim.openstreetmap.org/search', [
+                    'format' => 'jsonv2',
+                    'limit' => 1,
+                    'q' => $query,
+                ]);
+
+            if (! $response->ok()) {
+                return null;
+            }
+            $first = $response->json()[0] ?? null;
+            if (! is_array($first)) {
+                return null;
+            }
+
+            return self::formatGeocodeHit(
+                $first['lat'] ?? null,
+                $first['lon'] ?? null,
+                (string) ($first['display_name'] ?? $query),
+                'nominatim'
+            );
+        } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            $connectionFailed = true;
+            return null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    private static function lookupArcGis(string $query): ?array
+    {
+        try {
+            $response = self::geocodeHttp()
+                ->get('https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates', [
+                    'SingleLine' => $query,
+                    'f' => 'pjson',
+                    'maxLocations' => 1,
+                ]);
+
+            if (! $response->ok()) {
+                return null;
+            }
+            $candidate = $response->json('candidates.0');
+            if (! is_array($candidate) || (float) ($candidate['score'] ?? 0) < 55) {
+                return null;
+            }
+
+            return self::formatGeocodeHit(
+                $candidate['location']['y'] ?? null,
+                $candidate['location']['x'] ?? null,
+                (string) ($candidate['address'] ?? $query),
+                'arcgis'
+            );
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 }

@@ -829,6 +829,12 @@
                                         value="{{ old('company_location', $company->company_location ?? '') }}"
                                         {{ $isSettingsReadOnly ? 'readonly' : '' }}>
                                 </div>
+                                @if(!$isSettingsReadOnly)
+                                    <small class="text-muted d-block mt-1">
+                                        <i class="fas fa-magic text-primary me-1"></i>
+                                        Entering your company address automatically fills Office Latitude &amp; Longitude below.
+                                    </small>
+                                @endif
                                 @error('company_location')
                                     <div class="text-danger small mt-1"><i class="fas fa-exclamation-circle me-1"></i>{{ $message }}</div>
                                 @enderror
@@ -1396,13 +1402,163 @@
             websiteInput.addEventListener('blur', validateWebsiteField);
         }
 
+        const isReadOnlyLocation = {{ $isSettingsReadOnly ? 'true' : 'false' }};
+        const geocodeEndpoint = @json(\Illuminate\Support\Facades\Route::has('settings.company.geocode') ? route('settings.company.geocode') : url('/settings/company/geocode'));
+        const defaultOfficeRadius = {{ (int) \App\Services\OfficeGeofence::radiusMeters() }};
+        let lastGeocodedAddress = (locationInput && latitudeInput && longitudeInput && latitudeInput.value.trim() !== '' && longitudeInput.value.trim() !== '')
+            ? locationInput.value.trim()
+            : '';
+        let addressGeocodeTimer = null;
+        let addressGeocodeController = null;
+        let addressGeocodeInFlight = null;
+        let suppressAutoGeocode = false;
+        let pendingSubmitAfterGeocode = false;
+
+        function setOfficeCoordsMessage(toneClass, iconClass, text) {
+            if (!officeCoordsStatus) return;
+            officeCoordsStatus.className = toneClass + ' d-block';
+            const icon = document.createElement('i');
+            icon.className = iconClass + ' me-1';
+            officeCoordsStatus.replaceChildren(icon, document.createTextNode(text));
+        }
+
+        function resetDefaultCoordsStatus() {
+            if (!officeCoordsStatus) return;
+            officeCoordsStatus.className = 'text-muted d-block';
+            officeCoordsStatus.innerHTML = '<i class="fas fa-shield-alt text-primary me-1"></i> Employees, HR, Managers, and staff must be within <strong>' + defaultOfficeRadius + ' meters</strong> of these office coordinates to clock in (configurable in Attendance Settings), unless assigned <strong>Work From Home</strong>.';
+        }
+
+        async function geocodeCompanyAddress(rawAddress) {
+            if (isReadOnlyLocation || !locationInput || !latitudeInput || !longitudeInput) {
+                return false;
+            }
+
+            const address = (rawAddress || '').trim();
+            if (address.length < 4) {
+                if (addressGeocodeController) {
+                    addressGeocodeController.abort();
+                    addressGeocodeController = null;
+                }
+                if (address === '') {
+                    lastGeocodedAddress = '';
+                    resetDefaultCoordsStatus();
+                }
+                return false;
+            }
+
+            if (address === lastGeocodedAddress && latitudeInput.value.trim() !== '' && longitudeInput.value.trim() !== '') {
+                return true;
+            }
+
+            if (addressGeocodeController) {
+                addressGeocodeController.abort();
+            }
+            addressGeocodeController = new AbortController();
+            const currentController = addressGeocodeController;
+
+            setOfficeCoordsMessage('text-primary', 'fas fa-spinner fa-spin', 'Finding latitude & longitude for this address...');
+
+            try {
+                const res = await fetch(geocodeEndpoint + '?address=' + encodeURIComponent(address), {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    pmsBackground: true,
+                    signal: currentController.signal,
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    }
+                });
+
+                if (!res.ok) {
+                    throw new Error('Geocode lookup failed');
+                }
+
+                const data = await res.json();
+                if (currentController.signal.aborted || locationInput.value.trim() !== address) {
+                    return false;
+                }
+
+                if (data && data.found === true && data.lat !== undefined && data.lng !== undefined) {
+                    const lat = Number(data.lat).toFixed(7);
+                    const lng = Number(data.lng).toFixed(7);
+                    latitudeInput.value = lat;
+                    longitudeInput.value = lng;
+                    lastGeocodedAddress = address;
+                    validateCoordinatePair();
+                    const matched = data.matched_address ? ' (' + data.matched_address + ')' : '';
+                    setOfficeCoordsMessage('text-success', 'fas fa-check-circle', 'Auto-filled coordinates: ' + lat + ', ' + lng + matched + '. Click Update Settings to save.');
+                    return true;
+                }
+
+                setOfficeCoordsMessage('text-warning', 'fas fa-exclamation-triangle', 'Could not auto-detect exact coordinates for this address. Refine with city/postal code, click "Use Current Office Location", or enter them manually.');
+                return false;
+            } catch (err) {
+                if (err && err.name === 'AbortError') {
+                    return false;
+                }
+                setOfficeCoordsMessage('text-muted', 'fas fa-info-circle', 'Unable to auto-fetch coordinates right now. You can enter Latitude & Longitude manually or click "Use Current Office Location".');
+                return false;
+            } finally {
+                if (addressGeocodeController === currentController) {
+                    addressGeocodeController = null;
+                }
+            }
+        }
+
+        function scheduleAddressGeocode(delayMs) {
+            if (isReadOnlyLocation || !locationInput || suppressAutoGeocode) {
+                return;
+            }
+            if (addressGeocodeTimer) {
+                clearTimeout(addressGeocodeTimer);
+                addressGeocodeTimer = null;
+            }
+            const currentVal = locationInput.value.trim();
+            if (currentVal.length < 4) {
+                if (currentVal === '') {
+                    lastGeocodedAddress = '';
+                    resetDefaultCoordsStatus();
+                }
+                return;
+            }
+            if (currentVal === lastGeocodedAddress && latitudeInput?.value.trim() !== '' && longitudeInput?.value.trim() !== '') {
+                return;
+            }
+            if (delayMs <= 0) {
+                addressGeocodeInFlight = geocodeCompanyAddress(currentVal);
+                return;
+            }
+            addressGeocodeTimer = setTimeout(function() {
+                addressGeocodeTimer = null;
+                addressGeocodeInFlight = geocodeCompanyAddress(locationInput.value);
+            }, delayMs);
+        }
+
         if (locationInput) {
             locationInput.addEventListener('input', function() {
                 const liveLoc = document.getElementById('liveCompanyLocation');
                 if (liveLoc) {
-                    liveLoc.innerHTML = '<i class="fas fa-map-marker-alt text-success"></i> ' + (this.value.trim() || 'Location not specified');
+                    liveLoc.innerHTML = '<i class="fas fa-map-marker-alt text-success"></i> ';
+                    liveLoc.appendChild(document.createTextNode(this.value.trim() || 'Location not specified'));
                 }
+                scheduleAddressGeocode(550);
             });
+            locationInput.addEventListener('paste', function() {
+                setTimeout(function() {
+                    scheduleAddressGeocode(100);
+                }, 10);
+            });
+            locationInput.addEventListener('change', function() {
+                scheduleAddressGeocode(0);
+            });
+            locationInput.addEventListener('blur', function() {
+                scheduleAddressGeocode(0);
+            });
+
+            if (!isReadOnlyLocation && locationInput.value.trim().length >= 4 && (!latitudeInput?.value.trim() || !longitudeInput?.value.trim())) {
+                scheduleAddressGeocode(0);
+            }
         }
 
         if (latitudeInput) {
@@ -1426,10 +1582,7 @@
         if (detectOfficeBtn) {
             detectOfficeBtn.addEventListener('click', function() {
                 if (!navigator.geolocation) {
-                    if (officeCoordsStatus) {
-                        officeCoordsStatus.className = 'text-danger d-block';
-                        officeCoordsStatus.innerHTML = '<i class="fas fa-exclamation-triangle me-1"></i>Browser geolocation is not supported here. Enter latitude and longitude manually.';
-                    }
+                    setOfficeCoordsMessage('text-danger', 'fas fa-exclamation-triangle', 'Browser geolocation is not supported here. Enter latitude and longitude manually.');
                     return;
                 }
 
@@ -1442,31 +1595,29 @@
                     const lng = pos.coords.longitude.toFixed(7);
                     if (latitudeInput) latitudeInput.value = lat;
                     if (longitudeInput) longitudeInput.value = lng;
+                    if (locationInput) lastGeocodedAddress = locationInput.value.trim();
                     validateCoordinatePair();
 
                     if (locationInput && !locationInput.value.trim()) {
-                        fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lng))
+                        fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lng), { pmsBackground: true })
                             .then(function(res) { return res.ok ? res.json() : null; })
                             .then(function(data) {
                                 if (data && data.display_name && locationInput && !locationInput.value.trim()) {
+                                    suppressAutoGeocode = true;
                                     locationInput.value = data.display_name.substring(0, 255);
+                                    lastGeocodedAddress = locationInput.value.trim();
                                     locationInput.dispatchEvent(new Event('input'));
+                                    suppressAutoGeocode = false;
                                 }
                             })
                             .catch(function() {});
                     }
 
-                    if (officeCoordsStatus) {
-                        officeCoordsStatus.className = 'text-success d-block';
-                        officeCoordsStatus.innerHTML = '<i class="fas fa-check-circle me-1"></i>Detected office coordinates: ' + lat + ', ' + lng + '. Click Save Settings to apply.';
-                    }
+                    setOfficeCoordsMessage('text-success', 'fas fa-check-circle', 'Detected office coordinates: ' + lat + ', ' + lng + '. Click Save Settings to apply.');
                     detectOfficeBtn.disabled = false;
                     detectOfficeBtn.innerHTML = originalHtml;
                 }, function() {
-                    if (officeCoordsStatus) {
-                        officeCoordsStatus.className = 'text-danger d-block';
-                        officeCoordsStatus.innerHTML = '<i class="fas fa-exclamation-circle me-1"></i>Unable to access GPS location. Please allow location permission or enter latitude and longitude manually.';
-                    }
+                    setOfficeCoordsMessage('text-danger', 'fas fa-exclamation-circle', 'Unable to access GPS location. Please allow location permission or enter latitude and longitude manually.');
                     detectOfficeBtn.disabled = false;
                     detectOfficeBtn.innerHTML = originalHtml;
                 }, {
@@ -1480,6 +1631,11 @@
         // Form submission client validation
         if (form) {
             form.addEventListener('submit', function(e) {
+                if (pendingSubmitAfterGeocode) {
+                    pendingSubmitAfterGeocode = false;
+                    return;
+                }
+
                 syncFullPhone();
                 const isEmailValid = validateEmailField();
                 const isPhoneValid = validatePhoneField();
@@ -1501,6 +1657,24 @@
                             longitudeInput.focus();
                         }
                     }
+                    return;
+                }
+
+                const pendingAddress = (!isReadOnlyLocation && locationInput) ? locationInput.value.trim() : '';
+                if (pendingAddress.length >= 4 && pendingAddress !== lastGeocodedAddress) {
+                    e.preventDefault();
+                    if (addressGeocodeTimer) {
+                        clearTimeout(addressGeocodeTimer);
+                        addressGeocodeTimer = null;
+                    }
+                    const lookupPromise = addressGeocodeInFlight || geocodeCompanyAddress(pendingAddress);
+                    Promise.race([
+                        Promise.resolve(lookupPromise),
+                        new Promise(function(resolve) { setTimeout(resolve, 2500); })
+                    ]).finally(function() {
+                        pendingSubmitAfterGeocode = true;
+                        form.submit();
+                    });
                 }
             });
         }

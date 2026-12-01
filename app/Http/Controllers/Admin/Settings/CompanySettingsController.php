@@ -85,6 +85,31 @@ class CompanySettingsController extends Controller
         return view('admin.settings.company', compact('company', 'countryMap', 'selectedCountryCode', 'selectedCountry', 'phoneDigits'));
     }
 
+    public function geocode(Request $request)
+    {
+        $userRole = auth()->user()?->role;
+        if (! in_array($userRole, ['admin', 'superadmin', 'super_admin'])) {
+            return response()->json(['found' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        $validated = $request->validate([
+            'address' => 'required|string|max:255',
+        ]);
+
+        $result = OfficeGeofence::geocodeAddress($validated['address']);
+        if (! $result) {
+            return response()->json(['found' => false]);
+        }
+
+        return response()->json([
+            'found' => true,
+            'lat' => $result['lat'],
+            'lng' => $result['lng'],
+            'matched_address' => $result['matched_address'],
+            'source' => $result['source'],
+        ]);
+    }
+
     // Store or update company settings
     public function store(Request $request)
     {
@@ -196,6 +221,14 @@ class CompanySettingsController extends Controller
             return back()->withInput()->withErrors([
                 $hasLat ? 'company_longitude' : 'company_latitude' => 'Both office latitude and longitude must be provided together.',
             ]);
+        }
+        if (! $hasLat && ! $hasLng && ! empty(trim((string) ($validated['company_location'] ?? '')))) {
+            if ($geocoded = OfficeGeofence::geocodeAddress($validated['company_location'])) {
+                $validated['company_latitude'] = $geocoded['lat'];
+                $validated['company_longitude'] = $geocoded['lng'];
+                $hasLat = true;
+                $hasLng = true;
+            }
         }
         $validated['company_latitude'] = $hasLat ? round((float) $validated['company_latitude'], 7) : null;
         $validated['company_longitude'] = $hasLng ? round((float) $validated['company_longitude'], 7) : null;
