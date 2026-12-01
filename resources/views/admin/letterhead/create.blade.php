@@ -403,6 +403,69 @@
     html[data-bs-theme="dark"] .modal-body.bg-light {
         background-color: #0B0F19 !important;
     }
+    html[data-pms-theme="dark"] #modalA4Preview,
+    html[data-bs-theme="dark"] #modalA4Preview,
+    html[data-pms-theme="dark"] .pms-tailwind-shell #modalA4Preview,
+    html[data-bs-theme="dark"] .pms-tailwind-shell #modalA4Preview,
+    html[data-pms-theme="dark"] .lh-preview-card-a4,
+    html[data-bs-theme="dark"] .lh-preview-card-a4 {
+        background-color: #ffffff !important;
+        color: #1e293b !important;
+        -webkit-text-fill-color: #1e293b !important;
+    }
+    #modalA4Preview *:not(img),
+    html[data-pms-theme="dark"] #modalA4Preview *:not(img),
+    html[data-bs-theme="dark"] #modalA4Preview *:not(img),
+    html[data-pms-theme="dark"] .pms-tailwind-shell #modalA4Preview *:not(img),
+    html[data-bs-theme="dark"] .pms-tailwind-shell #modalA4Preview *:not(img) {
+        color: #1e293b !important;
+        -webkit-text-fill-color: #1e293b !important;
+    }
+    #modalA4Preview #prevSubject,
+    #modalA4Preview #prevSubjectPrefix,
+    html[data-pms-theme="dark"] #modalA4Preview #prevSubject,
+    html[data-bs-theme="dark"] #modalA4Preview #prevSubject,
+    html[data-pms-theme="dark"] .pms-tailwind-shell #modalA4Preview #prevSubject,
+    html[data-bs-theme="dark"] .pms-tailwind-shell #modalA4Preview #prevSubject {
+        color: #2F6BFF !important;
+        -webkit-text-fill-color: #2F6BFF !important;
+    }
+    html[data-pms-theme="dark"] #modalA4Preview #prevBody,
+    html[data-bs-theme="dark"] #modalA4Preview #prevBody,
+    html[data-pms-theme="dark"] .pms-tailwind-shell #modalA4Preview #prevBody,
+    html[data-bs-theme="dark"] .pms-tailwind-shell #modalA4Preview #prevBody,
+    html[data-pms-theme="dark"] #modalA4Preview #prevSignatory,
+    html[data-bs-theme="dark"] #modalA4Preview #prevSignatory,
+    html[data-pms-theme="dark"] .pms-tailwind-shell #modalA4Preview #prevSignatory,
+    html[data-bs-theme="dark"] .pms-tailwind-shell #modalA4Preview #prevSignatory {
+        color: #1e293b !important;
+        -webkit-text-fill-color: #1e293b !important;
+    }
+    html[data-pms-theme="dark"] #modalA4Preview #prevRefNo,
+    html[data-bs-theme="dark"] #modalA4Preview #prevRefNo,
+    html[data-pms-theme="dark"] #modalA4Preview #prevDate,
+    html[data-bs-theme="dark"] #modalA4Preview #prevDate,
+    html[data-pms-theme="dark"] #modalA4Preview #prevSignatoryTitle,
+    html[data-bs-theme="dark"] #modalA4Preview #prevSignatoryTitle,
+    html[data-pms-theme="dark"] .pms-tailwind-shell #modalA4Preview #prevRefNo,
+    html[data-pms-theme="dark"] .pms-tailwind-shell #modalA4Preview #prevDate,
+    html[data-pms-theme="dark"] .pms-tailwind-shell #modalA4Preview #prevSignatoryTitle {
+        color: #475569 !important;
+        -webkit-text-fill-color: #475569 !important;
+    }
+    html[data-pms-theme="dark"] .lh-sig-canvas-wrap,
+    html[data-bs-theme="dark"] .lh-sig-canvas-wrap,
+    html[data-pms-theme="dark"] .lh-sig-active-preview,
+    html[data-bs-theme="dark"] .lh-sig-active-preview,
+    html[data-pms-theme="dark"] .lh-saved-sig-thumb-box,
+    html[data-bs-theme="dark"] .lh-saved-sig-thumb-box,
+    html[data-pms-theme="dark"] #sigUploadPreviewWrap,
+    html[data-bs-theme="dark"] #sigUploadPreviewWrap,
+    html[data-pms-theme="dark"] #prevSignatureWrap,
+    html[data-bs-theme="dark"] #prevSignatureWrap {
+        background-color: #ffffff !important;
+        color: #334155 !important;
+    }
     #headerFooterSlots .upload-slot-label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     #headerFooterSlots .upload-slot-label .badge { white-space: nowrap; line-height: 1.5; }
     #headerFooterSlots .upload-slot-card { height: 100%; min-width: 0; padding: 18px; }
@@ -951,7 +1014,7 @@
                                         </div>
                                     </div>
                                 </div>
-                                <div class="lh-sig-active-preview mt-2" id="activeSigPreviewBox" style="text-align: left;">
+                                <div class="lh-sig-active-preview mt-2" id="activeSigPreviewBox" style="text-align: left; background-color: #ffffff !important; color: #334155 !important;">
                                     <span id="activeSigPlaceholder" class="text-muted small">No signature applied yet. Draw, upload, or select a saved signature above.</span>
                                     <img id="activeSigPreviewImg" src="" alt="Active Signature Preview" class="d-none" style="width: 40mm; height: auto; max-height: 70px; display: inline-block;">
                                 </div>
@@ -1008,32 +1071,32 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4 bg-light d-flex justify-content-center">
-                <div class="lh-preview-card-a4 bg-white" id="modalA4Preview">
+                <div class="lh-preview-card-a4" id="modalA4Preview" style="background-color: #ffffff !important; color: #1e293b !important; -webkit-text-fill-color: #1e293b !important;">
                     
                     <!-- 1. PLACED HEADER IMAGE (Used in custom_header_footer mode) -->
                     <img id="prevHeaderImgElement" src="{{ $headerPreviewUrl }}" class="modal-preview-header-img" alt="Header Image">
 
                     <!-- 2. CENTER CONTENT SECTION -->
-                    <div class="modal-preview-body" id="modalPreviewBody">
+                    <div class="modal-preview-body" id="modalPreviewBody" style="color: #1e293b !important; -webkit-text-fill-color: #1e293b !important;">
                         <div style="display: flex; justify-content: space-between; font-size: 7.5pt; font-weight: bold; color: #475569; margin-bottom: 10px;">
-                            <span id="prevRefNo" class="lh-preview-editable" contenteditable="true" oninput="syncPreviewEditsToForm()">REF/2026/IT-0842</span>
-                            <span id="prevDate" class="lh-preview-editable" contenteditable="true" oninput="syncPreviewEditsToForm()">{{ now()->format('F d, Y') }}</span>
+                            <span id="prevRefNo" class="lh-preview-editable" style="color: #475569 !important; -webkit-text-fill-color: #475569 !important;" contenteditable="true" oninput="syncPreviewEditsToForm()">REF/2026/IT-0842</span>
+                            <span id="prevDate" class="lh-preview-editable" style="color: #475569 !important; -webkit-text-fill-color: #475569 !important;" contenteditable="true" oninput="syncPreviewEditsToForm()">{{ now()->format('F d, Y') }}</span>
                         </div>
 
-                        <div style="font-size: 8.5pt; font-weight: bold; color: #2F6BFF; text-decoration: underline; margin-bottom: 10px;">
-                            <span>Subject: </span><span id="prevSubject" class="lh-preview-editable" contenteditable="true" oninput="syncPreviewEditsToForm()">Apology Letter Regarding Leave</span>
+                        <div style="font-size: 8.5pt; font-weight: bold; color: #2F6BFF !important; -webkit-text-fill-color: #2F6BFF !important; text-decoration: underline; margin-bottom: 10px;">
+                            <span id="prevSubjectPrefix" style="color: #2F6BFF !important; -webkit-text-fill-color: #2F6BFF !important;">Subject: </span><span id="prevSubject" class="lh-preview-editable" style="color: #2F6BFF !important; -webkit-text-fill-color: #2F6BFF !important;" contenteditable="true" oninput="syncPreviewEditsToForm()">Apology Letter Regarding Leave</span>
                         </div>
 
-                        <div style="font-size: 8pt; line-height: 1.55; color: #334155; white-space: pre-wrap; min-height: 120px;" id="prevBody" class="lh-preview-editable" contenteditable="true" oninput="syncPreviewEditsToForm()">
+                        <div style="font-size: 8pt; line-height: 1.55; color: #334155 !important; -webkit-text-fill-color: #334155 !important; white-space: pre-wrap; min-height: 120px;" id="prevBody" class="lh-preview-editable" contenteditable="true" oninput="syncPreviewEditsToForm()">
                         </div>
 
                         <!-- Signatory Block -->
                         <div id="prevSignatoryBlock" style="margin-top: 18px; font-size: 7.5pt; text-align: left;">
-                            <div id="prevSignatureWrap" class="d-none" style="margin-bottom: 4px;">
+                            <div id="prevSignatureWrap" class="d-none" style="margin-bottom: 4px; background-color: #ffffff !important; border-radius: 6px; padding: 3px 6px; display: inline-block;">
                                 <img id="prevSignatureImg" src="" alt="Authorized Signature" style="width: 28mm; height: auto; display: inline-block;">
                             </div>
-                            <div style="font-weight: bold; color: #1e293b;" id="prevSignatory" class="lh-preview-editable" contenteditable="true" oninput="syncPreviewEditsToForm()">Arthur Pendelton</div>
-                            <div style="color: #64748b;" id="prevSignatoryTitle" class="lh-preview-editable" contenteditable="true" oninput="syncPreviewEditsToForm()">Authorized Signatory</div>
+                            <div style="font-weight: bold; color: #1e293b !important; -webkit-text-fill-color: #1e293b !important;" id="prevSignatory" class="lh-preview-editable" contenteditable="true" oninput="syncPreviewEditsToForm()">Arthur Pendelton</div>
+                            <div style="color: #64748b !important; -webkit-text-fill-color: #64748b !important;" id="prevSignatoryTitle" class="lh-preview-editable" contenteditable="true" oninput="syncPreviewEditsToForm()">Authorized Signatory</div>
                         </div>
                     </div>
 

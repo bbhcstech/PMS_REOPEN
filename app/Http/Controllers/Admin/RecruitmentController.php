@@ -320,7 +320,10 @@ class RecruitmentController extends Controller
         }
 
         try {
-            $pdf = \App\Services\PdfDocument::loadView('admin.recruitment.pdf', compact('requirement', 'policyCard'))
+            $hasFooterImg = method_exists($requirement, 'pdfImageDataUri') && $requirement->pdfImageDataUri('pdf_footer_image');
+            $pdf = \App\Services\PdfDocument::loadView('admin.recruitment.pdf', compact('requirement', 'policyCard'), [], [
+                'footer_offset_mm' => $hasFooterImg ? 26 : 10,
+            ])
                 ->setPaper('a4', 'portrait')
                 ->setWarnings(false);
 

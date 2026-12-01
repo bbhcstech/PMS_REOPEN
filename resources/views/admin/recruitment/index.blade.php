@@ -1198,6 +1198,27 @@
     }
     #createRequirementModal .rec-branding-feedback.is-error { color: var(--bs-form-invalid-color, #dc3545) !important; }
     #createRequirementModal .rec-branding-card [hidden] { display: none !important; }
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], html.dark, body.dark-mode) #createRequirementModal .rec-branding-card .form-select {
+        background-color: #141b3d !important;
+        border: 1px solid rgba(148, 163, 184, 0.35) !important;
+        color: #f8fafc !important;
+        -webkit-text-fill-color: #f8fafc !important;
+        background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23cbd5e1' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e") !important;
+        background-repeat: no-repeat !important;
+        background-position: right 0.75rem center !important;
+        background-size: 16px 12px !important;
+        padding-right: 2.25rem !important;
+        color-scheme: dark;
+    }
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], html.dark, body.dark-mode) #createRequirementModal .rec-branding-card .form-select:focus {
+        border-color: #3b82f6 !important;
+        box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25) !important;
+    }
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], html.dark, body.dark-mode) #createRequirementModal .rec-branding-card .form-select option,
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], html.dark, body.dark-mode) #createRequirementModal .rec-branding-card .form-select optgroup {
+        background-color: #0f1530 !important;
+        color: #f8fafc !important;
+    }
 
     /* Modals & Alert Box in Dark Mode */
     :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], html.dark) .modal-content {
