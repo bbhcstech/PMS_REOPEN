@@ -988,6 +988,7 @@
     $hm = fn ($value, $default) => ! empty($value) ? date('H:i', strtotime($value)) : $default;
     $windowOn = (bool) old('clock_window_enabled', $setting->clock_window_enabled ?? false);
     $missedOut = old('missed_clock_out_status', $setting->missed_clock_out_status ?? 'half_day');
+    $clockRadiusMeters = (int) old('clock_in_radius_meters', $setting->clock_in_radius_meters ?? \App\Services\OfficeGeofence::RADIUS_METERS);
 @endphp
 
 <div class="attendance-settings-page" data-live-preserve data-live-records-off>
@@ -1457,6 +1458,56 @@
                     </div>
                 </div>
 
+                <div class="as-divider"></div>
+
+                <!-- Section 04: Office Clock-In Geofence Radius -->
+                <div class="as-section">
+                    <div class="as-section-head">
+                        <div class="as-section-title-group">
+                            <span class="as-section-num as-num-brand">04</span>
+                            <h3>Office Clock-In Geofence Radius</h3>
+                        </div>
+                        <span id="clockRadiusBadge" class="as-boundary-badge is-on">
+                            {{ $clockRadiusMeters }}m Radius
+                        </span>
+                    </div>
+
+                    <p class="as-help" style="font-size: 0.8rem;">
+                        Employees, HR, Managers, and staff must be within this distance of the office coordinates configured in Company Profile to clock in. Work From Home employees can clock in from anywhere.
+                    </p>
+
+                    <div class="as-fields-grid">
+                        <div class="as-field">
+                            <label class="as-label" for="clockInRadiusMeters">
+                                Allowed Clock-In Radius (Meters) <span class="as-req">*</span>
+                            </label>
+                            <div class="as-input-wrap">
+                                <span class="as-input-icon" aria-hidden="true">
+                                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"></path>
+                                        <circle cx="12" cy="10" r="3"></circle>
+                                    </svg>
+                                </span>
+                                <input
+                                    type="number"
+                                    id="clockInRadiusMeters"
+                                    name="clock_in_radius_meters"
+                                    min="1"
+                                    max="50000"
+                                    step="1"
+                                    class="as-control has-unit @error('clock_in_radius_meters') is-invalid @enderror"
+                                    value="{{ $clockRadiusMeters }}"
+                                    required>
+                                <span class="as-unit-tag">METERS</span>
+                            </div>
+                            <p class="as-help">Default: 100 meters (Accepted range: 1 – 50,000 meters).</p>
+                            @error('clock_in_radius_meters')
+                                <div class="as-error"><i class="fas fa-exclamation-circle me-1"></i>{{ $message }}</div>
+                            @enderror
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Form Action Footer -->
                 <div class="as-form-footer">
                     <span class="as-form-footer-note">
@@ -1500,6 +1551,8 @@
         var toggle = document.getElementById('clockWindowEnabled');
         var fields = document.getElementById('clockWindowFields');
         var boundaryBadge = document.getElementById('clockWindowStatusBadge');
+        var radiusInput = document.getElementById('clockInRadiusMeters');
+        var radiusBadge = document.getElementById('clockRadiusBadge');
 
         function formatTime12h(val) {
             if (!val || val.indexOf(':') === -1) return '--:--';
@@ -1565,6 +1618,15 @@
         if (toggle) {
             toggle.addEventListener('change', syncClockWindow);
             syncClockWindow();
+        }
+
+        if (radiusInput && radiusBadge) {
+            var syncRadiusBadge = function () {
+                var val = parseInt(radiusInput.value, 10);
+                radiusBadge.textContent = (isNaN(val) || val < 1 ? 100 : val) + 'm Radius';
+            };
+            radiusInput.addEventListener('input', syncRadiusBadge);
+            syncRadiusBadge();
         }
 
         updateMetrics();

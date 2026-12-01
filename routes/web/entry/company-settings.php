@@ -7,6 +7,9 @@ use Illuminate\Support\Facades\Route;
 Route::get('/settings/company', [CompanySettingsController::class, 'index'])
     ->name('settings.company');
 
+Route::get('/settings/company/geocode', [CompanySettingsController::class, 'geocode'])
+    ->name('settings.company.geocode');
+
 // Store / Update Company Settings
 Route::post('/settings/company', [CompanySettingsController::class, 'store'])
     ->name('settings.company.store');

@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Concerns\Attendance;
 
 use App\Models\Attendance;
 use App\Models\AttendanceSetting;
+use App\Services\OfficeGeofence;
 use App\Services\WorkScheduleService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 
 trait AttendancePolicySettings
 {
@@ -36,6 +38,9 @@ trait AttendancePolicySettings
         }
         if (! $setting->day_off_threshold_minutes) {
             $updates['day_off_threshold_minutes'] = 270;
+        }
+        if (Schema::connection('tenant')->hasColumn('attendance_settings', 'clock_in_radius_meters') && ! $setting->clock_in_radius_meters) {
+            $updates['clock_in_radius_meters'] = OfficeGeofence::RADIUS_METERS;
         }
 
         if ($updates) {
@@ -76,6 +81,7 @@ trait AttendancePolicySettings
         }
 
         \App\Services\AttendanceClockPolicy::ensureSchema();
+        OfficeGeofence::ensureAttendanceSettingsRadiusSchema();
         $setting = $this->attendancePolicy();
         return view('attendance.settings', compact('setting'));
     }
@@ -104,6 +110,11 @@ trait AttendancePolicySettings
             'office_end_time' => 'nullable|date_format:H:i',
             'clock_out_closes_at' => 'nullable|date_format:H:i',
             'missed_clock_out_status' => 'nullable|in:half_day,absent,keep',
+            'clock_in_radius_meters' => 'nullable|integer|min:1|max:50000',
+        ], [
+            'clock_in_radius_meters.integer' => 'Clock-in radius must be a whole number in meters.',
+            'clock_in_radius_meters.min' => 'Clock-in radius must be at least 1 meter.',
+            'clock_in_radius_meters.max' => 'Clock-in radius must not exceed 50,000 meters.',
         ]);
 
         // Clock-in / clock-out boundary: the times must follow each other through the day.
@@ -128,6 +139,7 @@ trait AttendancePolicySettings
             }
         }
         \App\Services\AttendanceClockPolicy::ensureSchema();
+        OfficeGeofence::ensureAttendanceSettingsRadiusSchema();
         $current = $this->attendancePolicy();
         $data['clock_window_enabled'] = $enabled;
         // Missed clock-ins are only marked absent from the day the boundary was switched on.
@@ -138,6 +150,9 @@ trait AttendancePolicySettings
 
         $data['half_day_threshold_minutes'] = $data['half_day_threshold_minutes'] ?? 510;
         $data['day_off_threshold_minutes'] = $data['day_off_threshold_minutes'] ?? 270;
+        $data['clock_in_radius_meters'] = isset($data['clock_in_radius_meters']) && $data['clock_in_radius_meters'] !== null
+            ? (int) $data['clock_in_radius_meters']
+            : (int) ($current->clock_in_radius_meters ?: OfficeGeofence::RADIUS_METERS);
 
         if ($data['day_off_threshold_minutes'] >= $data['half_day_threshold_minutes']) {
             return back()->withErrors([

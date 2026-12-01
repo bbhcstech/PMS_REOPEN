@@ -14,6 +14,14 @@ Schema::connection('central')->create('companies', function ($t) { $t->id(); $t-
 DB::connection('central')->table('companies')->insert(['id' => 1, 'db_name' => ':memory:']);
 Schema::table('users', fn ($t) => $t->boolean('login_allowed')->default(true));
 App\Services\WorkforceRecordSchema::ensure();
+App\Services\OfficeGeofence::ensureCompanySettingsSchema();
+App\Models\CompanySetting::create([
+    'company_name' => 'Test Company',
+    'company_email' => 'test@example.com',
+    'company_location' => 'Test Office',
+    'company_latitude' => 22.5726000,
+    'company_longitude' => 88.3639000,
+]);
 Storage::fake('local');
 $dashboard = new DashboardController;
 $image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=';

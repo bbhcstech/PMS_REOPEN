@@ -72,17 +72,25 @@ class CompanyComplaint extends Model
         $year = date('Y');
         $prefix = "CMP-{$year}-";
 
-        $latest = static::on('central')
+        $maxNumber = 1000;
+        $existingIds = static::on('central')
+            ->withTrashed()
             ->where('ticket_id', 'like', "{$prefix}%")
-            ->orderBy('id', 'desc')
-            ->first();
+            ->pluck('ticket_id');
 
-        if ($latest) {
-            $number = (int) substr($latest->ticket_id, strlen($prefix)) + 1;
-        } else {
-            $number = 1001;
+        foreach ($existingIds as $ticketId) {
+            $suffix = substr((string) $ticketId, strlen($prefix));
+            if (is_numeric($suffix) && (int) $suffix > $maxNumber) {
+                $maxNumber = (int) $suffix;
+            }
         }
 
-        return $prefix . str_pad((string)$number, 5, '0', STR_PAD_LEFT);
+        $number = $maxNumber + 1;
+        do {
+            $candidate = $prefix . str_pad((string) $number, 5, '0', STR_PAD_LEFT);
+            $number++;
+        } while (static::on('central')->withTrashed()->where('ticket_id', $candidate)->exists());
+
+        return $candidate;
     }
 }

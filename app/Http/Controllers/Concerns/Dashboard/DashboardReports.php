@@ -265,10 +265,12 @@ public function hrindex(Request $request)
         $todayStr = now()->toDateString();
         $attendance = \App\Services\WorkforceAccess::currentAttendance(Auth::user());
         $attendancePolicy = $this->attendancePolicy();
-        $officeLatitude = self::OFFICE_LATITUDE;
-        $officeLongitude = self::OFFICE_LONGITUDE;
-        $officeRadiusMeters = self::OFFICE_RADIUS_METERS;
-        $officeAddress = self::OFFICE_ADDRESS;
+        $officeGeofence = \App\Services\OfficeGeofence::forUser(Auth::user());
+        $officeLatitude = $officeGeofence['lat'];
+        $officeLongitude = $officeGeofence['lng'];
+        $officeRadiusMeters = $officeGeofence['radius'];
+        $officeAddress = $officeGeofence['address'];
+        $isWfhToday = $officeGeofence['is_wfh'];
 
         return view('dashboard-hr', compact(
             'totalEmployees',
@@ -305,7 +307,8 @@ public function hrindex(Request $request)
             'officeLatitude',
             'officeLongitude',
             'officeRadiusMeters',
-            'officeAddress'
+            'officeAddress',
+            'isWfhToday'
         ));
     }
 }

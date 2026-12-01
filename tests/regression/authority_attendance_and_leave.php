@@ -39,13 +39,21 @@ Schema::table('leaves', function ($t) { $t->unsignedBigInteger('company_id')->nu
 Schema::create('app_settings', function ($t) { $t->id(); $t->string('key'); $t->text('value'); $t->timestamps(); });
 WorkforceRecordSchema::ensure();
 WorkforceRecordSchema::ensure();
+\App\Services\OfficeGeofence::ensureCompanySettingsSchema();
+\App\Models\CompanySetting::create([
+    'company_name' => 'Alpha Test Co',
+    'company_email' => 'alpha@test.com',
+    'company_location' => 'Alpha Office',
+    'company_latitude' => 22.5726000,
+    'company_longitude' => 88.3639000,
+]);
 
 $admin = User::findOrFail(1);
 $staff = User::where('email', 'lead@test.com')->firstOrFail();
 $employee = User::create(['company_id' => 1, 'name' => 'Normal employee', 'email' => 'normal@test.com', 'password' => 'unused', 'role' => 'employee', 'is_active' => true, 'login_allowed' => true]);
 $dashboard = new DashboardController;
 Auth::guard('web')->setUser($staff);
-$clockRequest = req(['clock_in_timezone' => 'Asia/Kolkata', 'user_id' => $employee->id, 'company_id' => 99, 'clock_in' => '01:00:00']);
+$clockRequest = req(['clock_in_timezone' => 'Asia/Kolkata', 'clock_in_latitude' => 22.5726, 'clock_in_longitude' => 88.3639, 'user_id' => $employee->id, 'company_id' => 99, 'clock_in' => '01:00:00']);
 try {
     $dashboard->clockIn($clockRequest);
     throw new RuntimeException('Clock-in without a photo was accepted.');

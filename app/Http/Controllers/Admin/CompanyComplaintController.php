@@ -12,7 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 
 use App\Models\Central\ComplaintAttachment;
-use App\Services\CompanyContext;
+use App\Services\{CompanyContext, ComplaintSchema};
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class CompanyComplaintController extends Controller
@@ -48,6 +48,7 @@ class CompanyComplaintController extends Controller
     public function index(Request $request): View
     {
         $company = $this->getActiveCompany();
+        ComplaintSchema::ensure();
 
         app(\App\Services\InternalTicketRouting::class)->reconcile($company);
 
@@ -97,6 +98,7 @@ class CompanyComplaintController extends Controller
     public function create(): View
     {
         $company = $this->getActiveCompany();
+        ComplaintSchema::ensure();
         $categories = [
             'Technical Issue', 'Subscription', 'Billing', 'Account',
             'Payroll', 'HR', 'Security', 'Performance', 'Feature Request', 'Bug Report', 'Other'
@@ -114,6 +116,7 @@ class CompanyComplaintController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $company = $this->getActiveCompany();
+        ComplaintSchema::ensure();
         $request->validate([
             'subject'           => 'required|string|max:255',
             'category'          => 'required|string',
@@ -135,16 +138,11 @@ class CompanyComplaintController extends Controller
             ->with('success', "Ticket created successfully! Your Ticket ID is: {$complaint->ticket_id}");
     }
 
-    /**
-     * View Complaint Details & Timeline.
-     */
-    public function show($id): View
+    private function findCompanyTicket(Company $company, $id, array $with = []): CompanyComplaint
     {
-        $company = $this->getActiveCompany();
-
-        $ticket = CompanyComplaint::on('central')
+        return CompanyComplaint::on('central')
             ->where('company_id', $company->id)
-            ->with(['conversations', 'attachments', 'activities'])
+            ->when($with !== [], fn ($q) => $q->with($with))
             ->where(function ($q) use ($id) {
                 if (is_numeric($id)) {
                     $q->where('id', $id)->orWhere('ticket_id', $id);
@@ -153,6 +151,17 @@ class CompanyComplaintController extends Controller
                 }
             })
             ->firstOrFail();
+    }
+
+    /**
+     * View Complaint Details & Timeline.
+     */
+    public function show($id): View
+    {
+        $company = $this->getActiveCompany();
+        ComplaintSchema::ensure();
+
+        $ticket = $this->findCompanyTicket($company, $id, ['conversations', 'attachments', 'activities']);
 
         return view('admin.complaints.show', compact('ticket', 'company'));
     }
@@ -164,7 +173,7 @@ class CompanyComplaintController extends Controller
     {
         $company = $this->getActiveCompany();
         abort_unless(auth()->user() && (int) auth()->user()->company_id === (int) $company->id, 403);
-        $ticket = CompanyComplaint::on('central')->where('company_id', $company->id)->findOrFail($id);
+        $ticket = $this->findCompanyTicket($company, $id);
         return app(\App\Services\ComplaintConversationFeed::class)->response($request, $ticket);
     }
 
@@ -177,17 +186,7 @@ class CompanyComplaintController extends Controller
             'attachments.*' => 'nullable|file|max:5120',
         ]);
 
-        $company = $this->getActiveCompany();
-        $ticket = CompanyComplaint::on('central')
-            ->where('company_id', $company->id)
-            ->where(function ($q) use ($id) {
-                if (is_numeric($id)) {
-                    $q->where('id', $id)->orWhere('ticket_id', $id);
-                } else {
-                    $q->where('ticket_id', $id);
-                }
-            })
-            ->firstOrFail();
+        $ticket = $this->findCompanyTicket($company, $id);
 
         $user = auth()->user();
         $files = $request->file('attachments', []);
@@ -208,16 +207,8 @@ class CompanyComplaintController extends Controller
     public function reopen(Request $request, $id): RedirectResponse
     {
         $company = $this->getActiveCompany();
-        $ticket = CompanyComplaint::on('central')
-            ->where('company_id', $company->id)
-            ->where(function ($q) use ($id) {
-                if (is_numeric($id)) {
-                    $q->where('id', $id)->orWhere('ticket_id', $id);
-                } else {
-                    $q->where('ticket_id', $id);
-                }
-            })
-            ->firstOrFail();
+        ComplaintSchema::ensure();
+        $ticket = $this->findCompanyTicket($company, $id);
 
         $user = auth()->user();
         $this->complaintService->updateStatus($ticket, 'REOPENED', $user, 'company_admin', 'Ticket reopened by Company Admin.');
@@ -231,23 +222,14 @@ class CompanyComplaintController extends Controller
     public function downloadAttachment($ticketId, $attachmentId): BinaryFileResponse
     {
         $company = $this->getActiveCompany();
-        $ticket = CompanyComplaint::on('central')
-            ->where('company_id', $company->id)
-            ->where(function ($q) use ($ticketId) {
-                if (is_numeric($ticketId)) {
-                    $q->where('id', $ticketId)->orWhere('ticket_id', $ticketId);
-                } else {
-                    $q->where('ticket_id', $ticketId);
-                }
-            })
-            ->firstOrFail();
+        $ticket = $this->findCompanyTicket($company, $ticketId);
 
         $attachment = ComplaintAttachment::on('central')
             ->where('complaint_id', $ticket->id)
             ->findOrFail($attachmentId);
 
-        $filePath = public_path($attachment->file_path);
-        if (!file_exists($filePath)) {
+        $filePath = $this->complaintService->resolveAttachmentPath((string) $attachment->file_path);
+        if (! $filePath) {
             abort(404, 'Attachment file not found.');
         }
 
