@@ -46,9 +46,16 @@
           <div class="col-xl-8">
 
             <div class="card">
-              <div class="card-header d-flex align-items-center justify-content-between">
+              <div class="card-header d-flex align-items-center justify-content-between gap-2">
                 <span class="fw-semibold">Profile</span>
-                <a href="{{ route('dashboard') }}" class="btn-close" aria-label="Close profile"></a>
+                <div class="d-flex align-items-center gap-2">
+                  @if(Auth::check() && in_array(Auth::user()->normalizedRole(), ['admin', 'superadmin'], true) && Route::has('employees.edit'))
+                    <a href="{{ route('employees.edit', ['employee' => Auth::user()->id, 'return_url' => url()->current()]) }}" class="btn btn-sm btn-outline-primary">
+                      Full HR Profile
+                    </a>
+                  @endif
+                  <a href="{{ route('dashboard') }}" class="btn-close" aria-label="Close profile"></a>
+                </div>
               </div>
               <div class="card-body pt-3">
                 <!-- Bordered Tabs -->

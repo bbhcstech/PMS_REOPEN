@@ -161,16 +161,7 @@ public function create(Request $request)
     $isClientFixed    = $selectedClient !== null;
 
     $clients        = Client::all();
-    $users = User::with('employeeDetail')
-        ->select('users.id', 'users.name', 'users.role', 'users.status', 'users.login_allowed', 'users.archived_at', 'employee_details.employee_id', 'employee_details.resignation_date')
-        ->join('employee_details', 'employee_details.user_id', '=', 'users.id')
-        ->where('users.company_id', auth()->user()->company_id)
-        ->whereRaw('LOWER(users.role) <> ?', ['client'])
-        ->whereNull('users.archived_at')
-        ->orderBy('users.name')
-        ->get()
-        ->filter->isWorkforceActive()
-        ->values();
+    $users = $this->activeProjectMembers();
     $managers = User::where('company_id', auth()->user()->company_id)
         ->whereRaw('LOWER(role) <> ?', ['client'])
         ->whereNull('archived_at')
@@ -419,17 +410,7 @@ public function edit($id)
     \App\Services\TenantScope::authorizeCompany($project->company_id);
 
     $clients        = Client::all();
-    // eager-load employeeDetail to avoid N+1
-    $users = User::with('employeeDetail')
-        ->select('users.id', 'users.name', 'users.role', 'users.status', 'users.login_allowed', 'users.archived_at', 'employee_details.employee_id', 'employee_details.resignation_date')
-        ->join('employee_details', 'employee_details.user_id', '=', 'users.id')
-        ->where('users.company_id', auth()->user()->company_id)
-        ->whereRaw('LOWER(users.role) <> ?', ['client'])
-        ->whereNull('users.archived_at')
-        ->orderBy('users.name')
-        ->get()
-        ->filter->isWorkforceActive()
-        ->values();
+    $users = $this->activeProjectMembers();
     $managers = User::where('company_id', auth()->user()->company_id)
         ->whereRaw('LOWER(role) <> ?', ['client'])
         ->whereNull('archived_at')
@@ -1308,6 +1289,20 @@ public function closeReopened(Request $request, $id)
     return redirect()->back()->with('success', 'Reopened project verified and marked Completed.');
 }
 
+private function activeProjectMembers()
+{
+    return User::with('employeeDetail')
+        ->select('users.*', 'employee_details.employee_id as employee_id')
+        ->join('employee_details', 'employee_details.user_id', '=', 'users.id')
+        ->where('users.company_id', auth()->user()->company_id)
+        ->whereRaw('LOWER(users.role) <> ?', ['client'])
+        ->whereNull('users.archived_at')
+        ->orderBy('users.name')
+        ->get()
+        ->filter->isWorkforceActive()
+        ->values();
+}
+
 private function authorizeProjectAccess(Project $project): void
 {
     $user = auth()->user();
@@ -1327,7 +1322,10 @@ private function authorizeProjectAccess(Project $project): void
         $inUsers = $project->users->contains('id', $user->id);
         $inTasks = $project->tasks->contains(fn ($task) => $task->assignees->contains('id', $user->id)
             || in_array((string) $user->id, explode(',', (string) $task->assigned_to), true));
-        abort_unless($inUsers || $inTasks, 403);
+        abort_unless(
+            $inUsers || $inTasks || app(\App\Services\EmployeeUnderMeService::class)->userCanViewSubordinateProject($user, $project),
+            403
+        );
         return;
     }
 

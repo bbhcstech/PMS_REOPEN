@@ -15,7 +15,7 @@ config(['database.default' => 'tenant', 'database.connections.tenant' => ['drive
 DB::purge('tenant');
 Carbon::setTestNow(Carbon::parse('2026-10-14 12:00:00', 'Asia/Kolkata'));
 $app->instance(CompanyContext::class, new class extends CompanyContext {
-    public function current() { return new class { public function hasFeature($slug) { return true; } }; }
+    public function current() { return new class { public int $id = 1; public function hasFeature($slug) { return true; } }; }
 });
 
 Schema::create('users', function ($t) {
@@ -39,7 +39,13 @@ Schema::create('company_staff_roles', function ($t) {
     $t->string('access_role');
 });
 DB::table('company_staff_roles')->insert(['id' => 10, 'company_id' => 1, 'name' => 'Tech Lead', 'access_role' => 'employee']);
-Schema::create('designations', function ($t) { $t->id(); $t->string('name'); });
+Schema::create('designations', function ($t) {
+    $t->id();
+    $t->integer('company_id')->nullable();
+    $t->integer('added_by')->nullable();
+    $t->string('name');
+    $t->integer('level')->nullable();
+});
 Schema::create('departments', function ($t) { $t->id(); $t->string('name'); });
 Schema::create('employee_details', function ($t) {
     $t->id();
@@ -109,15 +115,11 @@ token_get_all(app('blade.compiler')->compileString(file_get_contents(resource_pa
 
 $controller = new AppraisalController;
 $canSeeSidebarLink = function (User $user): bool {
-    return $user->company_id
-        && ! TenantScope::isPlatformAdmin()
-        && ! WorkforceAccess::isAdmin($user)
-        && ! WorkforceAccess::isHr($user)
-        && $user->normalizedRole() !== 'client';
+    return app(\App\Services\EmployeeUnderMeService::class)->canAccess($user);
 };
 
-// Admin, HR, and Client must NOT see or access Employee Under me
-foreach ([1, 2, 10] as $blockedId) {
+// Only HR and Client must NOT see or access Employee Under me
+foreach ([2, 10] as $blockedId) {
     $blockedUser = User::findOrFail($blockedId);
     Auth::guard('web')->setUser($blockedUser);
     $check(! $canSeeSidebarLink($blockedUser), "User {$blockedId} ({$blockedUser->role}) must not see Employee Under me in sidebar");
@@ -127,11 +129,16 @@ foreach ([1, 2, 10] as $blockedId) {
     ])));
 }
 
-// Non-Admin, non-HR roles (employee, manager, developer, custom company staff role) MUST see Employee Under me
-foreach ([3, 4, 8, 9] as $allowedId) {
+// Admin, employee, manager, developer, custom company staff role MUST see Employee Under me
+foreach ([1, 3, 4, 8, 9] as $allowedId) {
     $u = User::findOrFail($allowedId);
     $check($canSeeSidebarLink($u), "User {$allowedId} ({$u->role}) must see Employee Under me in sidebar");
 }
+
+// Verify Admin (user 1) can access underMe cleanly
+Auth::guard('web')->setUser(User::findOrFail(1));
+$adminUnderMe = $controller->underMe(Request::create('/employee-under-me', 'GET', ['period' => '2026-10']))->getData();
+$check(isset($adminUnderMe['treePayload']) && isset($adminUnderMe['availableLevels']), 'Admin workspace has access to Employee Under me with treePayload & designation levels');
 
 // Employee Lead (user 3) sees ONLY active same-company non-HR subordinates reporting to user 3 (7 and 9, NOT 8, 2, 11)
 $lead3 = User::findOrFail(3);
@@ -196,5 +203,56 @@ $denied(fn () => $controller->saveSubordinateBehaviour(Request::create('/employe
     'behaviour_remarks' => 'Attempt after approval.',
 ])), 422);
 
+// Verify Designation-levelwise tree, level search, project stats, and project navigation
+Schema::create('projects', function ($t) {
+    $t->id();
+    $t->integer('company_id');
+    $t->integer('project_manager_id')->nullable();
+    $t->string('name');
+    $t->string('project_code')->nullable();
+    $t->string('status')->default('in progress');
+    $t->date('deadline')->nullable();
+    $t->integer('completion_percent')->nullable();
+    $t->timestamp('deleted_at')->nullable();
+    $t->timestamps();
+});
+Schema::create('project_user', function ($t) {
+    $t->id();
+    $t->integer('project_id');
+    $t->integer('user_id');
+    $t->string('role')->nullable();
+    $t->timestamps();
+});
+DB::table('designations')->insert([
+    ['id' => 20, 'company_id' => 1, 'name' => 'Lead Architect', 'level' => 4],
+    ['id' => 21, 'company_id' => 1, 'name' => 'Junior Engineer', 'level' => 1],
+]);
+DB::table('employee_details')->where('user_id', 9)->update(['designation_id' => 20]);
+DB::table('employee_details')->where('user_id', 7)->update(['designation_id' => 21]);
+DB::table('projects')->insert([
+    ['id' => 101, 'company_id' => 1, 'name' => 'Alpha Portal', 'project_code' => 'PRJ-101', 'status' => 'in progress'],
+    ['id' => 102, 'company_id' => 1, 'name' => 'Beta Migration', 'project_code' => 'PRJ-102', 'status' => 'completed'],
+]);
+DB::table('project_user')->insert([
+    ['project_id' => 101, 'user_id' => 7],
+    ['project_id' => 102, 'user_id' => 7],
+]);
+
+Auth::guard('web')->setUser($lead3);
+$fullData = $controller->underMe(Request::create('/employee-under-me', 'GET', ['period' => '2026-10']))->getData();
+$check($fullData['employees']->pluck('id')->all() === [9, 7], 'Employees ordered designation-levelwise (Level 4 before Level 1)');
+$sub7Node = collect($fullData['treePayload']['nodes'])->firstWhere('id', 7);
+$check($sub7Node && $sub7Node['projects_total'] === 2 && $sub7Node['projects_active'] === 1 && $sub7Node['projects_completed'] === 1, 'Tree node includes accurate associated, active, and completed project counts');
+$check(str_contains($sub7Node['projects'][0]['url'] ?? '', route('projects.show', 101, false)) || str_contains($sub7Node['projects'][1]['url'] ?? '', route('projects.show', 101, false)), 'Project items link to Work > Projects > View Details (projects.show)');
+
+$levelFiltered = $controller->underMe(Request::create('/employee-under-me', 'GET', ['period' => '2026-10', 'designation_level' => '4']))->getData();
+$check($levelFiltered['employees']->pluck('id')->all() === [9], 'Search/filter by designation_level=4 returns only Level 4 employee');
+
+$subProject101 = \App\Models\Project::findOrFail(101);
+$check(app(\App\Services\EmployeeUnderMeService::class)->userCanViewSubordinateProject($lead3, $subProject101), 'Supervisor can open subordinate project View Details page');
+
+// Verify updated Blade compiles cleanly
+token_get_all(app('blade.compiler')->compileString(file_get_contents(resource_path('views/admin/appraisal/under-me.blade.php'))), TOKEN_PARSE);
+
 Carbon::setTestNow();
-echo "PASS: Employee Under me sidebar & route rules, reporting_to scoping, non-Admin/HR cultural behavioural appraisals, Cultural Behaviour Table sync, and approved-lock.\n";
+echo "PASS: Employee Under me sidebar & route rules (Admin + all non-HR workspaces), reporting_to subtree, designation-levelwise tree & search, project stats & navigation, and Cultural Behaviour Table sync.\n";

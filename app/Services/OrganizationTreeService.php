@@ -41,8 +41,18 @@ class OrganizationTreeService
         $isAdminOrHr = $platformAdmin || in_array($viewer?->normalizedRole(), ['admin', 'superadmin', 'administrator', 'hr'], true);
 
         $query = User::where(function ($staff) {
-                $staff->whereIn('role', ['employee', 'hr', 'manager'])
-                    ->orWhere(fn ($leaders) => $leaders->whereIn('role', ['admin', 'administrator'])->whereHas('employeeDetail'));
+                $staff->whereIn('role', ['employee', 'hr', 'manager', 'developer', 'dev'])
+                    ->orWhere(function ($leaders) {
+                        $leaders->whereIn('role', ['admin', 'administrator'])
+                            ->where(function ($adminMatch) {
+                                $adminMatch->whereHas('employeeDetail')
+                                    ->orWhereExists(function ($sub) {
+                                        $sub->select(\Illuminate\Support\Facades\DB::raw(1))
+                                            ->from('employee_details')
+                                            ->whereColumn('employee_details.reporting_to', 'users.id');
+                                    });
+                            });
+                    });
             })
             ->whereNull('archived_at');
 
@@ -133,6 +143,7 @@ class OrganizationTreeService
     public function buildNodes(iterable $employees): array
     {
         $nodes = [];
+        $topAuthority = [];
 
         foreach ($employees as $employee) {
             $detail = $employee->employeeDetail;
@@ -145,9 +156,13 @@ class OrganizationTreeService
             $level = filter_var($designation?->level, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
             $joining = $detail?->joining_date ? Carbon::parse($detail->joining_date) : null;
             $manager = $detail?->reportingTo;
+            $nodeId = (int) $employee->id;
+            $resolvedLevel = $level === false ? null : $level;
+            $topAuthority[$nodeId] = in_array($employee->normalizedRole(), ['admin', 'administrator', 'superadmin'], true)
+                && $resolvedLevel === null;
 
-            $nodes[(int) $employee->id] = [
-                'id' => (int) $employee->id,
+            $nodes[$nodeId] = [
+                'id' => $nodeId,
                 'parent' => null,
                 'placement' => 'root',
                 'name' => (string) $employee->name,
@@ -157,7 +172,7 @@ class OrganizationTreeService
                 'employee_code' => $detail?->employee_id,
                 'designation_id' => $designation?->id ? (int) $designation->id : null,
                 'designation' => $designation?->name,
-                'level' => $level === false ? null : $level,
+                'level' => $resolvedLevel,
                 'department_id' => $department?->id ? (int) $department->id : null,
                 'department' => $department?->name ?: null,
                 'parent_department_id' => $department?->parent_dpt_id
@@ -202,9 +217,18 @@ class OrganizationTreeService
             $id = $node['id'];
             $managerId = $node['reporting_to_id'];
             $manager = $nodes[$managerId] ?? null;
-            if ($manager && $manager['company_id'] === $node['company_id'] && ($manager['level'] ?? -1) > ($node['level'] ?? -1)) {
+            $eligibleManagerLevel = $manager && $manager['company_id'] === $node['company_id'] && (
+                ! empty($topAuthority[$managerId])
+                || (($manager['level'] ?? -1) >= ($node['level'] ?? -1))
+            );
+            if ($eligibleManagerLevel && ! $this->hasReportingCycle($id, $nodes)) {
                 $nodes[$id]['parent'] = $managerId;
                 $nodes[$id]['placement'] = 'reporting';
+                continue;
+            }
+            if (! empty($topAuthority[$id])) {
+                $nodes[$id]['parent'] = null;
+                $nodes[$id]['placement'] = 'root';
                 continue;
             }
             $superior = $this->closestSuperior($node, $groups);
@@ -214,17 +238,53 @@ class OrganizationTreeService
             }
         }
 
-        // Edges point strictly upward (lower level -> higher level), so child totals resolve before parent totals.
-        foreach ($ordered as $node) {
-            $id = $node['id'];
+        // Break any residual mixed reporting/level cycle so the hierarchy is always a valid forest with at least one root.
+        foreach (array_keys($nodes) as $id) {
+            $seen = [$id => true];
+            $cursor = $nodes[$id]['parent'];
+            while ($cursor !== null && isset($nodes[$cursor])) {
+                if (isset($seen[$cursor])) {
+                    $nodes[$id]['parent'] = null;
+                    $nodes[$id]['placement'] = 'root';
+                    break;
+                }
+                $seen[$cursor] = true;
+                $cursor = $nodes[$cursor]['parent'];
+            }
+        }
+
+        // Accumulate direct and total branch counts safely for both cross-level and same-level reporting chains.
+        foreach (array_keys($nodes) as $id) {
             $parent = $nodes[$id]['parent'];
-            if ($parent !== null) {
+            if ($parent !== null && isset($nodes[$parent])) {
                 $nodes[$parent]['directs']++;
-                $nodes[$parent]['total'] += 1 + $nodes[$id]['total'];
+            }
+            $seen = [$id => true];
+            $cursor = $parent;
+            while ($cursor !== null && isset($nodes[$cursor]) && ! isset($seen[$cursor])) {
+                $seen[$cursor] = true;
+                $nodes[$cursor]['total']++;
+                $cursor = $nodes[$cursor]['parent'];
             }
         }
 
         return $nodes;
+    }
+
+    private function hasReportingCycle(int $startId, array $nodes): bool
+    {
+        $seen = [$startId => true];
+        $cursor = $nodes[$startId]['reporting_to_id'] ?? null;
+
+        while ($cursor !== null && isset($nodes[$cursor])) {
+            if (isset($seen[$cursor])) {
+                return true;
+            }
+            $seen[$cursor] = true;
+            $cursor = $nodes[$cursor]['reporting_to_id'] ?? null;
+        }
+
+        return false;
     }
 
     private function treeGroups(array $node): array

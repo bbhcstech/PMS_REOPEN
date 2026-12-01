@@ -84,7 +84,7 @@
 @section('content')
 <div id="pms-org-page" class="org-page orgd-page">
     <!-- Page Header Card -->
-    <div class="org-header-card">
+    <div class="org-header-card" data-live-preserve>
         <div class="org-header-title">
             <div class="org-header-icon">
                 <i class="fas fa-sitemap"></i>
@@ -407,7 +407,15 @@
         lastFocusBeforeInspector: null,
         profileRequest: null,
         loading: false,
+        signature: '',
     };
+
+    function payloadSignature(payload) {
+        const nodes = Array.isArray(payload && payload.nodes) ? payload.nodes : [];
+        return nodes.map(function (n) {
+            return [n.id, n.parent ?? '', n.level ?? '', n.name || '', n.designation || '', n.department || '', n.status || ''].join('|');
+        }).join(';');
+    }
 
     const storage = {
         get: function (k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
@@ -458,6 +466,7 @@
     }
 
     function hydratePayload(payload, shouldFit) {
+        state.signature = payloadSignature(payload);
         state.nodes.clear();
         state.children.clear();
         state.roots = [];
@@ -470,12 +479,37 @@
         });
 
         rawNodes.forEach(function (n) {
-            if (n.parent && state.children.has(n.parent)) {
+            if (n.parent && state.children.has(n.parent) && n.parent !== n.id) {
                 state.children.get(n.parent).push(n.id);
             } else {
+                n.parent = null;
                 state.roots.push(n.id);
             }
         });
+
+        // Guarantee at least one root and break any cycle in parent edges so the chart never renders blank.
+        rawNodes.forEach(function (n) {
+            const seen = new Set([n.id]);
+            let cursor = n.parent;
+            while (cursor && state.nodes.has(cursor)) {
+                if (seen.has(cursor)) {
+                    const pChildren = state.children.get(n.parent);
+                    if (pChildren) {
+                        const idx = pChildren.indexOf(n.id);
+                        if (idx !== -1) pChildren.splice(idx, 1);
+                    }
+                    n.parent = null;
+                    if (!state.roots.includes(n.id)) state.roots.push(n.id);
+                    break;
+                }
+                seen.add(cursor);
+                cursor = state.nodes.get(cursor).parent;
+            }
+        });
+        if (state.roots.length === 0 && rawNodes.length > 0) {
+            rawNodes[0].parent = null;
+            state.roots.push(rawNodes[0].id);
+        }
 
         if (rawNodes.length > 40 && state.collapsed.size === 0) {
             const depthOf = function (id) {
@@ -755,7 +789,10 @@
         updateStatusSummary(filterState);
 
         if (shouldFit && state.mode === 'chart') {
-            requestAnimationFrame(fitToScreen);
+            requestAnimationFrame(function () {
+                fitToScreen();
+                requestAnimationFrame(fitToScreen);
+            });
         }
     }
 
@@ -1004,10 +1041,13 @@
         cardsGrid.replaceChildren(wrap);
     }
 
-    function buildNodeLi(id, filterState) {
+    function buildNodeLi(id, filterState, visited) {
+        const seen = visited ? new Set(visited) : new Set();
+        if (seen.has(id)) return document.createDocumentFragment();
+        seen.add(id);
         const node = state.nodes.get(id);
         const childIds = (state.children.get(id) || []).filter(function (cid) {
-            return shouldRenderBranch(cid, filterState);
+            return !seen.has(cid) && shouldRenderBranch(cid, filterState);
         });
         const isLeaf = childIds.length === 0;
         const isCollapsed = state.collapsed.has(id);
@@ -1097,7 +1137,7 @@
         if (!isLeaf) {
             const ul = el('ul');
             childIds.forEach(function (cid) {
-                ul.appendChild(buildNodeLi(cid, filterState));
+                ul.appendChild(buildNodeLi(cid, filterState, seen));
             });
             li.appendChild(ul);
         }
@@ -1356,6 +1396,7 @@
 
         const pad = 28;
         const nextScale = Math.max(MIN_SCALE, Math.min(1, (vw - pad * 2) / sw, (vh - pad * 2) / sh));
+        if (!Number.isFinite(nextScale) || nextScale <= 0) return;
         state.scale = nextScale;
         state.x = Math.round((vw - sw * nextScale) / 2);
         state.y = Math.max(18, Math.round((vh - sh * nextScale) / 2));
@@ -1529,6 +1570,10 @@
             });
             if (!resp.ok) throw new Error('HTTP ' + resp.status);
             const payload = await resp.json();
+            const nextSig = payloadSignature(payload);
+            if (!manual && nextSig === state.signature && stage.children.length > 0) {
+                return;
+            }
             hydratePayload(payload, !state.userMoved && state.mode === 'chart');
         } catch (err) {
             if (manual && statusText) {

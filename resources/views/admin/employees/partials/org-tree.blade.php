@@ -669,10 +669,13 @@
 
     function visibleBranches() {
         const branches = [];
+        const visited = new Set();
         const pending = [...state.roots].reverse().map(id => ({ id, depth: 0 }));
         while (pending.length) {
             const { id, depth } = pending.pop();
-            const children = state.collapsed.has(id) ? [] : state.children.get(id) || [];
+            if (visited.has(id)) continue;
+            visited.add(id);
+            const children = (state.collapsed.has(id) ? [] : state.children.get(id) || []).filter(cid => !visited.has(cid));
             branches.push({ id, depth, children });
             for (let i = children.length - 1; i >= 0; i--) pending.push({ id: children[i], depth: depth + 1 });
         }
@@ -682,18 +685,36 @@
     function plotBranches(branches) {
         const positions = new Map();
         const slots = new Map();
+        const subRows = new Map();
+        const maxSubRowByLevel = new Map();
+        branches.forEach(({ id }) => {
+            const node = state.nodes.get(id);
+            const lvl = node.level ?? -1;
+            const pNode = node.parent !== null ? state.nodes.get(node.parent) : null;
+            const sr = (pNode && (pNode.level ?? -1) === lvl) ? ((subRows.get(node.parent) || 0) + 1) : 0;
+            subRows.set(id, sr);
+            maxSubRowByLevel.set(lvl, Math.max(maxSubRowByLevel.get(lvl) || 0, sr));
+        });
+
         const rowLevels = branches.length ? state.levels : [];
         const hasCompanyRoot = state.roots.length > 1;
-        const rows = new Map(rowLevels.map((level, index) => [level, (index + Number(hasCompanyRoot)) * LEVEL_HEIGHT]));
+        const rows = new Map();
+        let currentY = Number(hasCompanyRoot) * LEVEL_HEIGHT;
+        rowLevels.forEach(level => {
+            rows.set(level, currentY);
+            currentY += ((maxSubRowByLevel.get(level) || 0) + 1) * LEVEL_HEIGHT;
+        });
+
         let leaf = 0;
         branches.forEach(({ id, children }) => { if (!children.length) slots.set(id, [leaf, leaf++]); });
         for (let index = branches.length - 1; index >= 0; index--) {
             const { id, children } = branches[index];
             if (children.length) slots.set(id, [slots.get(children[0])[0], slots.get(children.at(-1))[1]]);
             const [first, last] = slots.get(id);
-            positions.set(id, { x: 98 + ((first + last) / 2 + .5) * COLUMN_WIDTH, y: rows.get(state.nodes.get(id).level ?? -1) + 12 });
+            const lvl = state.nodes.get(id).level ?? -1;
+            positions.set(id, { x: 98 + ((first + last) / 2 + .5) * COLUMN_WIDTH, y: rows.get(lvl) + (subRows.get(id) || 0) * LEVEL_HEIGHT + 12 });
         }
-        return { positions, rows, width: 98 + leaf * COLUMN_WIDTH, height: rows.size * LEVEL_HEIGHT + (hasCompanyRoot ? LEVEL_HEIGHT : 0), hasCompanyRoot };
+        return { positions, rows, width: 98 + leaf * COLUMN_WIDTH, height: Math.max(currentY, rows.size * LEVEL_HEIGHT + (hasCompanyRoot ? LEVEL_HEIGHT : 0)), hasCompanyRoot };
     }
 
     function renderChart(branches) {

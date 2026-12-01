@@ -29,7 +29,8 @@ trait EmployeeOrgTree
             ]),
         ], $payload['nodes']);
 
-        return response()->json($payload);
+        return response()->json($payload)
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function orgTreeProfile(Request $request, int $employee): JsonResponse

@@ -31,7 +31,7 @@
     $canManageDirectory = in_array(auth()->user()?->normalizedRole(), ['admin', 'hr', 'superadmin'], true);
 @endphp
 
-<div id="pms-org-show-page" class="org-page">
+<div id="pms-org-show-page" class="org-page" data-live-records-off>
     @if(session('success'))
         <div class="alert alert-success border-0 shadow-sm rounded-xl py-3 px-4 mb-4 fw-bold text-emerald-800 bg-emerald-50">
             <i class="fas fa-check-circle me-2 text-emerald-600"></i> {{ session('success') }}

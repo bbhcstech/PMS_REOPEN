@@ -199,7 +199,8 @@ class EmployeeCreationService
         if (! $request->filled('mobile_country_code')) {
             $request->merge(['mobile_country_code' => '+91']);
         }
-        if (! $request->filled('reporting_to')) {
+        $explicitReportingTo = $request->filled('reporting_to');
+        if (! $explicitReportingTo) {
             $defaultReporting = $actor->id ?: User::value('id');
             if ($defaultReporting) {
                 $request->merge(['reporting_to' => $defaultReporting]);
@@ -310,6 +311,18 @@ class EmployeeCreationService
         }
         if ($request->filled('department_id') && $request->department_id !== 'new' && ! Department::whereKey($request->department_id)->exists()) {
             throw ValidationException::withMessages(['department_id' => 'Please select a valid sub department.']);
+        }
+
+        $targetLevel = $request->designation_id === 'new'
+            ? ($request->filled('new_designation_level') ? (int) $request->new_designation_level : null)
+            : optional(Designation::find($request->designation_id))->level;
+        $targetLevel = is_numeric($targetLevel) ? (int) $targetLevel : null;
+        if ($explicitReportingTo && $request->filled('reporting_to')) {
+            ReportingHierarchy::validateManagerSelection(
+                $companyId,
+                (int) $request->reporting_to,
+                $targetLevel
+            );
         }
 
         $profileImagePath = null;
@@ -512,7 +525,7 @@ class EmployeeCreationService
 
             if ($request->input('employee_id_option') === 'custom' && $request->filled('employee_id')) {
                 $customId = trim((string) $request->input('employee_id'));
-                if (EmployeeDetail::where('employee_id', $customId)->exists()) {
+                if (EmployeeDetail::whereRaw('LOWER(employee_id) = ?', [mb_strtolower($customId)])->exists()) {
                     throw ValidationException::withMessages([
                         'employee_id' => 'The Employee ID "' . $customId . '" is already in use. Please provide a unique ID.',
                     ]);

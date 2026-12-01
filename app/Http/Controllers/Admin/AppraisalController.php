@@ -72,14 +72,8 @@ class AppraisalController extends Controller
     private function authorizeUnderMeActor(): User
     {
         $actor = $this->actor();
-        abort_if(
-            TenantScope::isPlatformAdmin()
-            || WorkforceAccess::isAdmin($actor)
-            || WorkforceAccess::isHr($actor)
-            || $actor->normalizedRole() === 'client'
-            || $actor->archived_at
-            || $actor->is_active === false
-            || $actor->login_allowed === false,
+        abort_unless(
+            app(\App\Services\EmployeeUnderMeService::class)->canAccess($actor),
             403,
             'This workspace does not have access to Employee Under me.'
         );
@@ -89,25 +83,7 @@ class AppraisalController extends Controller
 
     private function subordinatesQuery(User $actor)
     {
-        $hasStaffRoleCol = Schema::connection('tenant')->hasColumn('users', 'company_staff_role_id');
-        $query = User::where('company_id', $actor->company_id)
-            ->where('id', '!=', $actor->id)
-            ->whereHas('employeeDetail', fn ($detail) => $detail->where('reporting_to', $actor->id))
-            ->whereRaw("LOWER(COALESCE(role, '')) NOT IN (?, ?)", ['hr', 'client'])
-            ->where(fn ($q) => $q->where('is_active', true)->orWhereNull('is_active'));
-
-        if ($hasStaffRoleCol) {
-            $query->where(fn ($q) => $q->whereNotNull('company_staff_role_id')
-                ->orWhereRaw("LOWER(COALESCE(role, '')) NOT IN (?, ?, ?)", ['admin', 'administrator', 'superadmin']));
-        } else {
-            $query->whereRaw("LOWER(COALESCE(role, '')) NOT IN (?, ?, ?)", ['admin', 'administrator', 'superadmin']);
-        }
-
-        if (Schema::connection('tenant')->hasColumn('users', 'archived_at')) {
-            $query->whereNull('archived_at');
-        }
-
-        return $query;
+        return app(\App\Services\EmployeeUnderMeService::class)->directSubordinatesQuery($actor);
     }
 
     private function resolvedPeriod(AppraisalPolicy $policy, Request $request): array
@@ -125,30 +101,72 @@ class AppraisalController extends Controller
     public function underMe(Request $request)
     {
         $actor = $this->authorizeUnderMeActor();
+        $underMeService = app(\App\Services\EmployeeUnderMeService::class);
         $policy = app(AppraisalPolicy::class);
         [$selectedPeriod, $periods] = $this->resolvedPeriod($policy, $request);
         $settings = $policy->settings();
         $search = trim((string) $request->get('search', ''));
+        $selectedLevel = trim((string) $request->get('designation_level', ''));
 
-        $employeesQuery = $this->subordinatesQuery($actor)
-            ->with(['employeeDetail.designation', 'employeeDetail.department']);
-        if ($search !== '') {
-            $employeesQuery->where(fn ($q) => $q->where('name', 'like', '%'.$search.'%')
-                ->orWhere('email', 'like', '%'.$search.'%')
-                ->orWhere('designation', 'like', '%'.$search.'%'));
-        }
+        $subtree = $underMeService->subtreeForActor($actor);
+        $allEmployees = $subtree['employees'];
+        $directIds = $subtree['directIds'];
+        $directSet = array_flip($directIds);
 
-        $employees = $employeesQuery->orderBy('name')->get();
-        $employeeIds = $employees->pluck('id')->all();
-        $appraisals = $employeeIds
+        $allEmployeeIds = $allEmployees->pluck('id')->all();
+        $allAppraisals = $allEmployeeIds
             ? Appraisal::with(['employee', 'evaluator'])
                 ->where('company_id', $actor->company_id)
-                ->whereIn('employee_id', $employeeIds)
+                ->whereIn('employee_id', $allEmployeeIds)
                 ->where('appraisal_period', $selectedPeriod)
                 ->get()
             : collect();
 
-        return view('admin.appraisal.under-me', compact('employees', 'appraisals', 'selectedPeriod', 'periods', 'settings'));
+        $projectsByUser = $underMeService->projectsByUser((int) $actor->company_id, $allEmployeeIds);
+        $treePayload = $underMeService->buildTreePayload($actor, $allEmployees, $directIds, $projectsByUser, $allAppraisals);
+
+        $employees = $allEmployees->filter(function (User $emp) use ($search, $selectedLevel, $underMeService) {
+            $lvl = $underMeService->designationLevel($emp);
+            $lvlKey = $lvl !== null ? (string) $lvl : 'none';
+            if ($selectedLevel !== '' && $lvlKey !== $selectedLevel) {
+                return false;
+            }
+            if ($search !== '') {
+                $needle = mb_strtolower($search);
+                $desigName = (string) ($emp->employeeDetail?->designation?->name ?? $emp->designation ?? '');
+                $haystack = mb_strtolower(implode(' ', array_filter([
+                    $emp->name,
+                    $emp->email,
+                    $emp->employeeDetail?->employee_id ?? '',
+                    $desigName,
+                    $lvl !== null ? ('level ' . $lvl . ' l' . $lvl) : 'no level',
+                ])));
+                if (! str_contains($haystack, $needle)) {
+                    return false;
+                }
+            }
+
+            return true;
+        })->values();
+
+        $employeeIds = $employees->pluck('id')->all();
+        $appraisals = $allAppraisals->whereIn('employee_id', $employeeIds)->values();
+        $availableLevels = $treePayload['levels'];
+
+        return view('admin.appraisal.under-me', compact(
+            'actor',
+            'employees',
+            'directIds',
+            'directSet',
+            'appraisals',
+            'selectedPeriod',
+            'periods',
+            'settings',
+            'projectsByUser',
+            'treePayload',
+            'availableLevels',
+            'selectedLevel'
+        ));
     }
 
     public function saveSubordinateBehaviour(Request $request)

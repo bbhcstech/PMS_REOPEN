@@ -249,7 +249,7 @@
             </li>
             @endif
 
-            @if(auth()->user()?->company_id && !\App\Services\TenantScope::isPlatformAdmin() && !\App\Services\WorkforceAccess::isAdmin(auth()->user()) && !\App\Services\WorkforceAccess::isHr(auth()->user()) && auth()->user()->normalizedRole() !== 'client')
+            @if(app(\App\Services\EmployeeUnderMeService::class)->canAccess(auth()->user()))
             <li class="menu-item {{ request()->routeIs('employee-under-me.*') ? 'active' : '' }}">
               <a href="{{ route('employee-under-me.index') }}" class="menu-link">
                   <i class="menu-icon tf-icons bx bx-group"></i>

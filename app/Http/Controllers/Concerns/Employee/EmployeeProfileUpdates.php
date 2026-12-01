@@ -36,20 +36,16 @@ trait EmployeeProfileUpdates
 
         $employee = User::with('employeeDetail')->findOrFail($id);
         $this->authorizeProfileEdit($employee);
+        $companyId = (int) ($employee->company_id ?: $this->employeeCompany()->id);
+        $fixedCompany = Company::find($companyId) ?? $this->employeeCompany();
 
         return view('admin.employees.edit', [
             'employee' => $employee,
-            'companies' => Company::where('status', 'active')
-                ->orWhere('id', $employee->company_id)
-                ->orderBy('name')
-                ->get(),
+            'company' => $fixedCompany,
+            'companies' => collect([$fixedCompany]),
             'designations' => Designation::withinLevelLimit()->orderBy('name')->get(),
             'departments' => Department::all(),
-            'users' => User::where('role', 'employee')
-                ->whereHas('employeeDetail', function ($q) {
-                    $q->where('status', 'Active');
-                })
-                ->orderBy('name')->get(),
+            'users' => \App\Services\ReportingHierarchy::candidatesForCompany($companyId, (int) $employee->id),
             'countries' => Country::forForms(),
             'prtdepartments' => ParentDepartment::latest()->get(),
         ]);
@@ -111,8 +107,23 @@ trait EmployeeProfileUpdates
         $maxDigits = $phoneRules['max_digits'] ?? 15;
         $phoneCountryName = $phoneRules['name'] ?? 'selected country';
 
+        $fixedCompanyId = (int) ($user->company_id ?: $this->employeeCompany()->id);
+        $request->merge(['company_id' => $fixedCompanyId]);
+
+        if ($request->filled('user_role')) {
+            $normalizedRole = strtolower(trim((string) $request->input('user_role')));
+            if ($normalizedRole === 'administrator') {
+                $normalizedRole = 'admin';
+            }
+            $request->merge(['user_role' => $normalizedRole]);
+        }
+
+        if ($request->has('employee_id')) {
+            $request->merge(['employee_id' => trim((string) $request->input('employee_id'))]);
+        }
+
         $mobileRule = ['required', 'string', 'regex:/^[1-9]\d*$/', "min:{$minDigits}", "max:{$maxDigits}"];
-        $employeeIdRule = 'required|string';
+        $employeeIdRule = 'required|string|max:191';
         if ($detail) {
             $employeeIdRule .= '|unique:employee_details,employee_id,' . $detail->id;
         } else {
@@ -120,6 +131,7 @@ trait EmployeeProfileUpdates
         }
 
         $customMessages = [
+            'employee_id.unique' => 'The Employee ID "' . $request->input('employee_id') . '" is already in use. Please enter a unique Employee ID.',
             'mobile.regex' => 'The mobile number must contain digits only and cannot start with 0.',
             'mobile.min'   => $minDigits === $maxDigits
                                 ? "The mobile number for {$phoneCountryName} must be exactly {$minDigits} digits."
@@ -135,7 +147,7 @@ trait EmployeeProfileUpdates
             'new_designation'    => 'required_if:designation_id,new|nullable|string|max:191',
             'new_designation_level' => 'required_if:designation_id,new|nullable|integer|min:0|max:' . \App\Services\DesignationLevels::maximum(),
             'name'               => 'required|string',
-            'company_id'         => 'required|exists:companies,id',
+            'company_id'         => 'required|integer',
             'email'              => $emailUniqueRule,
             'mobile_country_code' => 'required|string|regex:/^\+\d{1,4}$/',
             'mobile'             => $mobileRule,
@@ -159,6 +171,20 @@ trait EmployeeProfileUpdates
             'cv_file'            => 'nullable|file|mimes:pdf,doc,docx|max:4096',
         ], $customMessages);
 
+        if (! Company::whereKey($fixedCompanyId)->exists()) {
+            return back()->withErrors(['company_id' => 'Assigned company record was not found.'])->withInput();
+        }
+
+        $empIdInput = trim((string) $request->input('employee_id'));
+        $duplicateEmployeeId = EmployeeDetail::whereRaw('LOWER(employee_id) = ?', [mb_strtolower($empIdInput)])
+            ->when($detail, fn ($q) => $q->where('id', '!=', $detail->id))
+            ->exists();
+        if ($duplicateEmployeeId) {
+            return back()->withErrors([
+                'employee_id' => 'The Employee ID "' . $empIdInput . '" is already in use. Please enter a unique Employee ID.',
+            ])->withInput();
+        }
+
         if ($request->designation_id !== 'new' && ! Designation::withinLevelLimit()->whereKey($request->designation_id)->exists()) {
             return back()->withErrors(['designation_id' => 'Please select a designation within your company level limit.'])->withInput();
         }
@@ -168,33 +194,23 @@ trait EmployeeProfileUpdates
             return back()->withErrors(['mobile' => 'This mobile number is already registered.'])->withInput();
         }
 
-        // Small helper: check if $potentialAncestorId is an ancestor (manager chain) of $startUserId
-        $isAncestor = function (int $potentialAncestorId, int $startUserId): bool {
-            $current = $startUserId;
-            while ($current) {
-                $ed = EmployeeDetail::where('user_id', $current)->first();
-                if (! $ed || empty($ed->reporting_to)) {
-                    return false;
-                }
-                if (intval($ed->reporting_to) === intval($potentialAncestorId)) {
-                    return true;
-                }
-                $current = intval($ed->reporting_to);
-            }
-            return false;
-        };
+        $targetDesignationLevel = $request->designation_id === 'new'
+            ? ($request->filled('new_designation_level') ? (int) $request->new_designation_level : null)
+            : optional(Designation::find($request->designation_id))->level;
+        $targetDesignationLevel = is_numeric($targetDesignationLevel) ? (int) $targetDesignationLevel : null;
 
-        // Validate reporting_to: cannot report to self or to any of user's subordinates (prevent cycles)
-        $reportingTo = $request->input('reporting_to');
-        if (!empty($reportingTo)) {
-            $reportingTo = intval($reportingTo);
-            if ($reportingTo === intval($user->id)) {
-                return back()->withErrors(['reporting_to' => 'Employee cannot report to themselves.'])->withInput();
-            }
-
-            // if the chosen manager reports (directly or indirectly) to this user -> disallow
-            if ($isAncestor($user->id, $reportingTo)) {
-                return back()->withErrors(['reporting_to' => 'Cannot set reporting manager to a subordinate (would create a cycle).'])->withInput();
+        // Validate reporting_to: cannot report to self, create a cycle, or report to a lower/equal level authority
+        $reportingTo = $request->filled('reporting_to') ? intval($request->input('reporting_to')) : null;
+        if ($reportingTo !== null) {
+            try {
+                \App\Services\ReportingHierarchy::validateManagerSelection(
+                    (int) $request->company_id,
+                    $reportingTo,
+                    $targetDesignationLevel,
+                    (int) $user->id
+                );
+            } catch (\Illuminate\Validation\ValidationException $ve) {
+                return back()->withErrors($ve->errors())->withInput();
             }
         }
 
@@ -234,6 +250,15 @@ trait EmployeeProfileUpdates
             if ($request->filled('password')) {
                 \App\Services\PasswordManagementService::updatePassword(Auth::user(), $user, $request->password);
             }
+            $previousReportingTo = $detail?->reporting_to ? (int) $detail->reporting_to : null;
+            $conn = $user->getConnectionName() ?: config('database.default', 'tenant');
+            if (Schema::connection($conn)->hasColumn('users', 'reports_to_id')) {
+                $user->reports_to_id = $reportingTo;
+            }
+            if ($previousReportingTo && Schema::connection($conn)->hasColumn('users', 'manager_id')
+                && (int) $user->manager_id === $previousReportingTo && (int) $reportingTo !== $previousReportingTo) {
+                $user->manager_id = $reportingTo;
+            }
             $user->save();
 
             // ensure detail exists
@@ -272,6 +297,7 @@ trait EmployeeProfileUpdates
 
             // Add mobile without prefix for employee detail
             $data['mobile'] = $request->mobile;
+            $data['reporting_to'] = $reportingTo;
             if (Schema::hasColumn('employee_details', 'company_id')) {
                 $data['company_id'] = $request->company_id;
             }
@@ -370,6 +396,35 @@ trait EmployeeProfileUpdates
             // mass-assign allowed fields then save
             $detail->fill($data);
             $detail->save();
+
+            $userSyncMap = [
+                'country' => $data['country'] ?? null,
+                'gender' => $data['gender'] ?? null,
+                'dob' => $data['dob'] ?? null,
+                'joining_date' => $data['joining_date'] ?? null,
+                'address' => $data['address'] ?? null,
+                'about' => $data['about'] ?? null,
+                'language' => $data['language'] ?? null,
+                'marital_status' => $data['marital_status'] ?? null,
+                'business_address' => $data['business_address'] ?? null,
+            ];
+            if (! empty($data['designation_id'])) {
+                $desigName = Designation::whereKey($data['designation_id'])->value('name');
+                if ($desigName !== null) {
+                    $userSyncMap['designation'] = $desigName;
+                }
+            }
+            $userCols = array_flip(Schema::connection($conn)->getColumnListing('users'));
+            $userDirty = false;
+            foreach ($userSyncMap as $col => $val) {
+                if (isset($userCols[$col])) {
+                    $user->{$col} = $val;
+                    $userDirty = true;
+                }
+            }
+            if ($userDirty) {
+                $user->save();
+            }
 
             DB::commit();
 

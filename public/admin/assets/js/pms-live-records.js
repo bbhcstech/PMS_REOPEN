@@ -42,7 +42,13 @@
     document.addEventListener('visibilitychange', checkCompanySession);
     window.addEventListener('pagehide', () => clearInterval(sessionTimer));
     const region = document.querySelector('[data-live-records]');
+    const isResourceEditor = Boolean(
+        region
+        && region.querySelector('form input[name="_method"][value="PUT" i], form input[name="_method"][value="PATCH" i], form#employeeForm')
+        && !region.querySelector('table:not(.modal table)')
+    );
     const hasLiveContent = region
+        && !isResourceEditor
         && !region.querySelector('[data-live-records-off]')
         && Array.from(region.children).some(node => !node.matches('script, style, link, [data-live-preserve]'));
     if (!hasLiveContent) return;
@@ -168,7 +174,9 @@
             sync(region, fresh);
             if (focused?.isConnected && document.activeElement !== focused) {
                 focused.focus({ preventScroll: true });
-                if (selection) focused.setSelectionRange(...selection);
+                if (selection) {
+                    try { focused.setSelectionRange(...selection); } catch (_) {}
+                }
             }
             document.dispatchEvent(new CustomEvent('pms:records-updated'));
             failures = 0;

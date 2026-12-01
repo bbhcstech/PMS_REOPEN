@@ -57,11 +57,7 @@ trait EmployeeOnboarding
                                     ->get(),
             'prtdepartments'  => ParentDepartment::when(Schema::hasColumn('parent_departments', 'dpt_name'), fn ($q) => $q->orderBy('dpt_name'), fn ($q) => $q->orderBy('id'))
                                     ->get(),
-            'users'           => User::whereIn('role', ['admin', 'manager', 'hr', 'employee', 'administrator', 'superadmin'])
-                                    ->where('company_id', $company->id)
-                                    ->whereNull('archived_at')
-                                    ->orderBy('name')
-                                    ->get(),
+            'users'           => \App\Services\ReportingHierarchy::candidatesForCompany((int) $company->id),
             'countries'       => Country::forForms(),
             'employee'        => null,
             'nextEmployeeId'  => $nextEmployeeId,
@@ -101,6 +97,33 @@ trait EmployeeOnboarding
         return response()->json([
             'exists' => $exists,
             'mobile' => $mobile
+        ]);
+    }
+
+    /**
+     * AJAX endpoint: check employee_id uniqueness (case-insensitive).
+     */
+    public function checkEmployeeId(Request $request)
+    {
+        $this->ensureAdmin();
+
+        $employeeCode = trim((string) $request->input('employee_id', ''));
+        if ($employeeCode === '') {
+            return response()->json(['exists' => false, 'employee_id' => '']);
+        }
+
+        $currentUserId = $request->filled('user_id') ? (int) $request->input('user_id') : null;
+        $detailId = $currentUserId
+            ? EmployeeDetail::where('user_id', $currentUserId)->value('id')
+            : null;
+
+        $exists = EmployeeDetail::whereRaw('LOWER(employee_id) = ?', [mb_strtolower($employeeCode)])
+            ->when($detailId, fn ($q) => $q->where('id', '!=', $detailId))
+            ->exists();
+
+        return response()->json([
+            'exists' => $exists,
+            'employee_id' => $employeeCode,
         ]);
     }
 

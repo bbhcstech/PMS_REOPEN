@@ -133,6 +133,7 @@ Route::group(['prefix' => 'admin', 'middleware' => ['auth', 'role:admin,hr,manag
 
 Route::post('/employees/check-email', [EmployeeController::class, 'checkEmail'])->name('employees.check-email');
 Route::post('/employees/check-mobile', [EmployeeController::class, 'checkMobile'])->name('employees.check-mobile');
+Route::post('/employees/check-employee-id', [EmployeeController::class, 'checkEmployeeId'])->name('employees.check-employee-id');
 
 // ... other routes ...
 

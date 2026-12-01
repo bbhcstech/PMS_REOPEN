@@ -1193,7 +1193,7 @@
         $returnUrl = request('return_url') ?: old('return_url', route('employees.index'));
     @endphp
 
-    <div class="container-fluid" id="employee-create-page" data-live-preserve>
+    <div class="container-fluid" id="employee-create-page" data-live-preserve data-live-records-off>
         <div class="page-header-enterprise fade-up-stagger">
             <div class="header-title">
                 <h1><i class="fas fa-user-plus"></i> Add New Employee</h1>
@@ -1280,8 +1280,9 @@
                                    placeholder="e.g. BBH2025001"
                                    value="{{ old('employee_id') ?? ($nextEmployeeId ?? ($ed->employee_id ?? '')) }}"
                                    readonly>
+                            <div id="employee-id-error" class="invalid-feedback d-none"></div>
                             @error('employee_id')
-                                <div class="invalid-feedback d-block">{{ $message }}</div>
+                                <div data-validation-field="employee_id" class="invalid-feedback d-block">{{ $message }}</div>
                             @enderror
                         </div>
 
@@ -1341,10 +1342,10 @@
                                 <select name="designation_id" id="designation_id" class="form-select-premium" required style="flex: 1;">
                                     <option value="">Select Designation</option>
                                     @if(old('designation_id') === 'new' && old('new_designation'))
-                                        <option value="new" selected>{{ old('new_designation') }} - Level {{ old('new_designation_level') }}</option>
+                                        <option value="new" data-level="{{ old('new_designation_level') }}" selected>{{ old('new_designation') }} - Level {{ old('new_designation_level') }}</option>
                                     @endif
                                     @foreach($designations as $designation)
-                                        <option value="{{ $designation->id }}" {{ $selectedDesignation == $designation->id ? 'selected' : '' }}>
+                                        <option value="{{ $designation->id }}" data-level="{{ $designation->level !== null ? (int) $designation->level : '' }}" {{ $selectedDesignation == $designation->id ? 'selected' : '' }}>
                                             {{ $designation->name }}
                                             @if(!empty($designation->unique_code))
                                                 ({{ $designation->unique_code }})
@@ -1535,14 +1536,23 @@
                                 <span class="mandatory-badge">Required</span>
                             </label>
                             @php $selectedReporting = old('reporting_to') ?? ($ed->reporting_to ?? ''); @endphp
-                            <select name="reporting_to" class="form-select-premium" required>
+                            <select name="reporting_to" id="reporting_to" class="form-select-premium" data-require-when-eligible="1" required>
                                 <option value="">Select</option>
                                 @foreach($users as $userItem)
-                                    <option value="{{ $userItem->id }}" {{ (string)$selectedReporting === (string)$userItem->id ? 'selected' : '' }} {{ $employee && $userItem->id == $employee->id ? 'disabled' : '' }}>
-                                        {{ $userItem->name }}
+                                    @php
+                                        $candLevel = \App\Services\ReportingHierarchy::effectiveDesignationLevel($userItem);
+                                        $isTopAuth = \App\Services\ReportingHierarchy::isTopAuthorityWithoutLowerLevel($userItem);
+                                    @endphp
+                                    <option value="{{ $userItem->id }}"
+                                            data-level="{{ $candLevel !== null ? $candLevel : '' }}"
+                                            data-top-authority="{{ $isTopAuth ? '1' : '0' }}"
+                                            {{ (string)$selectedReporting === (string)$userItem->id ? 'selected' : '' }}
+                                            {{ $employee && $userItem->id == $employee->id ? 'disabled' : '' }}>
+                                        {{ \App\Services\ReportingHierarchy::formatOptionLabel($userItem) }}
                                     </option>
                                 @endforeach
                             </select>
+                            <small id="reporting_to_hierarchy_hint" class="text-muted d-block mt-1" style="font-size: 0.72rem;"></small>
                             @error('reporting_to')
                                 <div class="invalid-feedback d-block">{{ $message }}</div>
                             @enderror
@@ -2196,6 +2206,14 @@ document.addEventListener('DOMContentLoaded', function () {
     const form = document.getElementById('employeeForm');
     if (form) {
         form.addEventListener('submit', function (e) {
+            const empIdEl = $el('employee_id_input');
+            if (empIdEl && !empIdEl.readOnly && empIdEl.classList.contains('is-invalid')) {
+                e.preventDefault();
+                empIdEl.focus();
+                alert(($el('employee-id-error') && $el('employee-id-error').textContent) || 'Please enter a unique Employee ID.');
+                return false;
+            }
+
             const pwdField = $el('password');
             if (pwdField) {
                 const pwdError = checkPasswordComplexity(pwdField.value);
@@ -2535,6 +2553,8 @@ $(document).ready(function() {
         $('#new_designation').val(name);
         $('#new_designation_level').val(levelNum);
         setPendingOption($('#designation_id'), 'new', name + ' - Level ' + levelNum);
+        $('#designation_id option[value="new"]').attr('data-level', levelNum);
+        if (typeof window.syncReportingToByDesignation === 'function') window.syncReportingToByDesignation();
 
         $('#designationModal .pending-option-note').remove();
         $('#designationModal .modal-body').append(pendingNote('This designation will be created only after the employee is saved successfully.'));
@@ -2672,6 +2692,9 @@ $(document).ready(function() {
             allowClear: true
         });
     }
+
+    @include('admin.employees.partials.reporting-hierarchy-script')
+    @include('admin.employees.partials.employee-id-check-script')
 });
 </script>
 @endpush

@@ -1080,19 +1080,47 @@
 
     @php
         $returnUrl = request('return_url') ?: old('return_url', route('employees.index'));
+        $ed = $employee->employeeDetail ?? null;
+        if (! function_exists('fmtDate')) {
+            function fmtDate($val) {
+                if (!$val) return '';
+                try {
+                    return \Carbon\Carbon::parse($val)->format('Y-m-d');
+                } catch (\Exception $e) {
+                    return $val;
+                }
+            }
+        }
+        $recordStatus = old('status') ?? ($ed->status ?? 'Active');
+        $isActiveRecord = strtolower((string) $recordStatus) === 'active';
+        $recordBadgeCode = $ed?->employee_id ?: ('#' . $employee->id);
     @endphp
 
-    <div class="container-fluid" id="pms-emp-edit-page">
+    <div class="container-fluid" id="pms-emp-edit-page" data-live-records-off>
         <div class="page-header-enterprise fade-up-stagger">
-            <div class="header-title">
-                <h1><i class="fas fa-user-edit"></i> Edit Employee</h1>
-                <p>Update employee information and configuration settings</p>
+            <div class="header-identity">
+                <div class="header-icon-box">
+                    <i class="fas fa-sliders-h"></i>
+                </div>
+                <div class="header-title">
+                    <div class="header-title-row">
+                        <h1>Employee Configuration</h1>
+                        <span class="status-record-badge {{ $isActiveRecord ? 'is-active' : 'is-inactive' }}">
+                            {{ $isActiveRecord ? 'Active Record' : 'Inactive Record' }}
+                        </span>
+                    </div>
+                    <p>Manage master employment profiles, department assignments, and credentials</p>
+                </div>
             </div>
-            <div>
+            <div class="header-actions">
                 <a href="{{ $returnUrl }}" class="btn-header-enterprise">
                     <i class="fas fa-arrow-left"></i>
-                    BACK TO DIRECTORY
+                    Back
                 </a>
+                <button type="submit" form="employeeForm" class="btn-header-save">
+                    <i class="fas fa-check"></i>
+                    Save Changes
+                </button>
             </div>
         </div>
 
@@ -1113,23 +1141,7 @@
             </div>
         @endif
 
-        @php
-            $ed = $employee->employeeDetail ?? null;
-            function fmtDate($val) {
-                if (!$val) return '';
-                try {
-                    return \Carbon\Carbon::parse($val)->format('Y-m-d');
-                } catch (\Exception $e) {
-                    return $val;
-                }
-            }
-        @endphp
-
         <div class="card-premium fade-up-stagger" style="animation-delay: 0.1s;">
-            <div class="card-header-premium">
-                <h5><i class="fas fa-sliders-h"></i> Employee Configuration</h5>
-            </div>
-
             <div class="card-body-premium">
                 <form id="employeeForm" action="{{ route('employees.update', $employee->id) }}" method="POST" enctype="multipart/form-data">
                     @csrf
@@ -1144,7 +1156,17 @@
                     <input type="hidden" name="new_sub_department" id="new_sub_department" value="">
 
                     <div class="section-title">
-                        <i class="fas fa-id-card"></i> Account Details
+                        <div class="section-title-left">
+                            <span class="section-icon-box"><i class="fas fa-id-card"></i></span>
+                            <div class="section-title-copy">
+                                <span class="section-heading">Account Details</span>
+                                <span class="section-sub">Primary personal credentials and organizational linkage</span>
+                            </div>
+                        </div>
+                        <span class="record-pill">
+                            <span class="record-dot"></span>
+                            Record {{ $recordBadgeCode }}
+                        </span>
                     </div>
 
                     <div class="row g-4">
@@ -1153,15 +1175,13 @@
                                 <span><i class="fas fa-id-badge"></i> Employee ID</span>
                                 <span class="mandatory-badge">Required</span>
                             </label>
-                            @php
-                                $empOption = old('employee_id_option') ?? (($ed && $ed->employee_id) ? 'custom' : 'auto');
-                            @endphp
-                            <input type="text" id="employee_id_input" name="employee_id" class="form-control-premium readonly-like-normal"
+                            <input type="text" id="employee_id_input" name="employee_id" class="form-control-premium"
                                    placeholder="e.g. BBH2025001"
                                    value="{{ old('employee_id') ?? ($ed->employee_id ?? '') }}"
-                                   readonly>
+                                   required>
+                            <div id="employee-id-error" class="invalid-feedback d-none"></div>
                             @error('employee_id')
-                                <div class="invalid-feedback d-block">{{ $message }}</div>
+                                <div data-validation-field="employee_id" class="invalid-feedback d-block">{{ $message }}</div>
                             @enderror
                         </div>
 
@@ -1170,15 +1190,16 @@
                                 <span><i class="fas fa-building"></i> Company</span>
                                 <span class="mandatory-badge">Required</span>
                             </label>
-                            @php $selectedCompany = old('company_id') ?? $employee->company_id; @endphp
-                            <select name="company_id" id="company_id" class="form-select-premium" required>
-                                <option value="">Select Company</option>
-                                @foreach($companies as $company)
-                                    <option value="{{ $company->id }}" {{ (string) $selectedCompany === (string) $company->id ? 'selected' : '' }}>
-                                        {{ $company->name }}
-                                    </option>
-                                @endforeach
-                            </select>
+                            @php
+                                $fixedCompany = $company
+                                    ?? $companies->firstWhere('id', (int) ($employee->company_id ?? 0))
+                                    ?? $employee->company
+                                    ?? $companies->first();
+                                $fixedCompanyId = $fixedCompany?->id ?? $employee->company_id;
+                                $fixedCompanyName = $fixedCompany?->name ?? 'Company';
+                            @endphp
+                            <input type="hidden" name="company_id" id="company_id" value="{{ $fixedCompanyId }}">
+                            <input type="text" class="form-control-premium readonly-like-normal" value="{{ $fixedCompanyName }}" readonly aria-readonly="true">
                             @error('company_id')
                                 <div class="invalid-feedback d-block">{{ $message }}</div>
                             @enderror
@@ -1236,7 +1257,7 @@
                                 <select name="designation_id" id="designation_id" class="form-select-premium" required style="flex: 1;">
                                     <option value="">Select Designation</option>
                                     @foreach($designations as $designation)
-                                        <option value="{{ $designation->id }}" {{ $selectedDesignation == $designation->id ? 'selected' : '' }}>
+                                        <option value="{{ $designation->id }}" data-level="{{ $designation->level !== null ? (int) $designation->level : '' }}" {{ $selectedDesignation == $designation->id ? 'selected' : '' }}>
                                             {{ $designation->name }}
                                             @if(!empty($designation->unique_code))
                                                 ({{ $designation->unique_code }})
@@ -1247,8 +1268,8 @@
                                         </option>
                                     @endforeach
                                 </select>
-                                <button type="button" class="btn btn-outline-secondary" id="openDesignationModalBtn" title="Add/Edit Designation" style="border: none; background: var(--grad-bg); padding: 0 1rem;">
-                                    <i class="fas fa-plus-circle"></i>
+                                <button type="button" class="btn btn-outline-secondary input-addon-btn" id="openDesignationModalBtn" title="Add/Edit Designation">
+                                    <i class="fas fa-plus"></i>
                                 </button>
                             </div>
                             @error('designation_id')
@@ -1271,8 +1292,8 @@
                                         </option>
                                     @endforeach
                                 </select>
-                                <button type="button" class="btn btn-outline-secondary" id="openPrtModalBtn" title="Add parent department" style="border: none; background: var(--grad-bg); padding: 0 1rem;">
-                                    <i class="fas fa-plus-circle"></i>
+                                <button type="button" class="btn btn-outline-secondary input-addon-btn" id="openPrtModalBtn" title="Add parent department">
+                                    <i class="fas fa-plus"></i>
                                 </button>
                             </div>
                             @error('parent_dpt_id')
@@ -1290,8 +1311,8 @@
                                 <select name="department_id" id="department_id" class="form-select-premium" data-selected="{{ $selectedDpt }}" style="flex: 1;">
                                     <option value="">Select</option>
                                 </select>
-                                <button type="button" class="btn btn-outline-secondary" id="openDptModalBtn" title="Add department" style="border: none; background: var(--grad-bg); padding: 0 1rem;">
-                                    <i class="fas fa-plus-circle"></i>
+                                <button type="button" class="btn btn-outline-secondary input-addon-btn" id="openDptModalBtn" title="Add department">
+                                    <i class="fas fa-plus"></i>
                                 </button>
                             </div>
                             @error('department_id')
@@ -1370,6 +1391,11 @@
                                     }
                                     $selectedCountry = old('country') ?? ($ed->country ?? ($employee->country ?? ''));
                                 @endphp
+                                @php
+                                    $matchedDialCountry = $countries->first(fn ($c) => \App\Support\CountryPhone::meta($c->name)['dial_code'] === $selectedMobileCode && $selectedCountry !== '' && $selectedCountry === $c->name)
+                                        ?? $countries->first(fn ($c) => \App\Support\CountryPhone::meta($c->name)['dial_code'] === $selectedMobileCode && $c->name === 'India')
+                                        ?? $countries->first(fn ($c) => \App\Support\CountryPhone::meta($c->name)['dial_code'] === $selectedMobileCode);
+                                @endphp
                                 <select name="mobile_country_code" id="mobile_country_code" class="country-code-select" required>
                                     @foreach($countries as $country)
                                         @php
@@ -1377,7 +1403,7 @@
                                             $phoneFlag = $country->flag_url ?? 'https://flagcdn.com/w20/' . $phoneMeta['iso'] . '.png';
                                             $phoneLabel = $country->name . ' (' . $phoneMeta['dial_code'] . ')';
                                         @endphp
-                                        <option value="{{ $phoneMeta['dial_code'] }}" data-country="{{ $country->name }}" data-flag="{{ $phoneFlag }}" data-min-digits="{{ $phoneMeta['min_digits'] }}" data-max-digits="{{ $phoneMeta['max_digits'] }}" {{ $selectedMobileCode === $phoneMeta['dial_code'] && $selectedCountry === $country->name ? 'selected' : '' }}>
+                                        <option value="{{ $phoneMeta['dial_code'] }}" data-country="{{ $country->name }}" data-flag="{{ $phoneFlag }}" data-min-digits="{{ $phoneMeta['min_digits'] }}" data-max-digits="{{ $phoneMeta['max_digits'] }}" {{ $matchedDialCountry && $matchedDialCountry->id === $country->id ? 'selected' : '' }}>
                                             {{ $phoneLabel }}
                                         </option>
                                     @endforeach
@@ -1418,7 +1444,7 @@
                                 <span class="mandatory-badge">Required</span>
                             </label>
                             <input type="date" required class="form-control-premium joining-date-input" name="joining_date" id="joining_date"
-                                   value="{{ old('joining_date') ?? (isset($ed->joining_date) ? fmtDate($ed->joining_date) : date('Y-m-d')) }}">
+                                   value="{{ old('joining_date') ?? (fmtDate($ed->joining_date ?? $employee->joining_date ?? '') ?: date('Y-m-d')) }}">
                             <small class="text-muted d-block mt-1" style="font-size: 0.7rem;">Employee joining date</small>
                             @error('joining_date')
                                 <div class="invalid-feedback d-block">{{ $message }}</div>
@@ -1444,14 +1470,26 @@
                                 <span class="optional-badge">Optional</span>
                             </label>
                             @php $selectedReporting = old('reporting_to') ?? ($ed->reporting_to ?? ''); @endphp
-                            <select name="reporting_to" class="form-select-premium">
+                            <select name="reporting_to" id="reporting_to" class="form-select-premium">
                                 <option value="">Select</option>
                                 @foreach($users as $userItem)
-                                    <option value="{{ $userItem->id }}" {{ (string)$selectedReporting === (string)$userItem->id ? 'selected' : '' }} {{ $userItem->id == $employee->id ? 'disabled' : '' }}>
-                                        {{ $userItem->name }}
+                                    @php
+                                        $candLevel = \App\Services\ReportingHierarchy::effectiveDesignationLevel($userItem);
+                                        $isTopAuth = \App\Services\ReportingHierarchy::isTopAuthorityWithoutLowerLevel($userItem);
+                                    @endphp
+                                    <option value="{{ $userItem->id }}"
+                                            data-level="{{ $candLevel !== null ? $candLevel : '' }}"
+                                            data-top-authority="{{ $isTopAuth ? '1' : '0' }}"
+                                            {{ (string)$selectedReporting === (string)$userItem->id ? 'selected' : '' }}
+                                            {{ $userItem->id == $employee->id ? 'disabled' : '' }}>
+                                        {{ \App\Services\ReportingHierarchy::formatOptionLabel($userItem) }}
                                     </option>
                                 @endforeach
                             </select>
+                            <small id="reporting_to_hierarchy_hint" class="text-muted d-block mt-1" style="font-size: 0.72rem;"></small>
+                            @error('reporting_to')
+                                <div class="invalid-feedback d-block">{{ $message }}</div>
+                            @enderror
                         </div>
 
                         <div class="col-md-4">
@@ -1474,7 +1512,12 @@
                                 <span><i class="fas fa-user-tag"></i> User Role</span>
                                 <span class="mandatory-badge">Required</span>
                             </label>
-                            @php $role = old('user_role') ?? ($employee->role ?? 'employee'); @endphp
+                            @php
+                                $role = strtolower((string) (old('user_role') ?? ($employee->role ?? 'employee')));
+                                if ($role === 'administrator') {
+                                    $role = 'admin';
+                                }
+                            @endphp
                             @if($employee->company_staff_role_id)
                                 {{-- Access comes from the account's company role, so it is shown, not edited. --}}
                                 <input type="text" class="form-select-premium" value="{{ $employee->companyStaffRole?->name ?? 'Company role' }} ({{ ucfirst((string) $employee->role) }} access)" readonly aria-readonly="true">
@@ -1673,10 +1716,10 @@
 
                     <div class="action-buttons">
                         <a href="{{ $returnUrl }}" class="btn-cancel">
-                            <i class="fas fa-times"></i> Discard
+                            Cancel / Reset
                         </a>
                         <button type="submit" class="btn-submit" id="submitBtn">
-                            <i class="fas fa-save"></i> Commit Updates
+                            <i class="fas fa-save"></i> Save Changes
                         </button>
                     </div>
                 </form>
@@ -1872,6 +1915,464 @@
     }
 </style>
 @include('admin.employees.partials.workspace-overrides')
+<style>
+    /* Edit Employee clean SaaS layout styling */
+    #pms-emp-edit-page {
+        max-width: 1320px;
+        margin: 0 auto;
+        padding-top: 0.25rem !important;
+    }
+
+    #pms-emp-edit-page .page-header-enterprise {
+        background: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        padding: 0 0 1.25rem !important;
+        margin-bottom: 0.25rem !important;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        flex-wrap: wrap;
+        animation: none !important;
+    }
+
+    #pms-emp-edit-page .header-identity {
+        display: flex;
+        align-items: center;
+        gap: 0.9rem;
+    }
+
+    #pms-emp-edit-page .header-icon-box {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        background: #eff6ff;
+        border: 1px solid #dbeafe;
+        color: #2563eb;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.05rem;
+        flex-shrink: 0;
+    }
+
+    #pms-emp-edit-page .header-title-row {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+    }
+
+    #pms-emp-edit-page .header-title h1 {
+        font-size: 1.25rem !important;
+        font-weight: 700 !important;
+        color: #0f172a !important;
+        -webkit-text-fill-color: #0f172a !important;
+        margin: 0 !important;
+        letter-spacing: -0.02em;
+    }
+
+    #pms-emp-edit-page .status-record-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.2rem 0.65rem;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    #pms-emp-edit-page .status-record-badge.is-active {
+        background: #dcfce7;
+        color: #15803d;
+        border: 1px solid #bbf7d0;
+    }
+
+    #pms-emp-edit-page .status-record-badge.is-inactive {
+        background: #fee2e2;
+        color: #b91c1c;
+        border: 1px solid #fecaca;
+    }
+
+    #pms-emp-edit-page .header-title p {
+        font-size: 0.82rem !important;
+        font-weight: 500 !important;
+        color: #64748b !important;
+        -webkit-text-fill-color: #64748b !important;
+        margin: 0.2rem 0 0 !important;
+    }
+
+    #pms-emp-edit-page .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+    }
+
+    #pms-emp-edit-page .btn-header-enterprise {
+        height: 38px !important;
+        padding: 0 1rem !important;
+        border-radius: 10px !important;
+        font-size: 0.82rem !important;
+        font-weight: 600 !important;
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        color: #334155 !important;
+        -webkit-text-fill-color: #334155 !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+
+    #pms-emp-edit-page .btn-header-enterprise:hover {
+        background: #f8fafc !important;
+        border-color: #cbd5e1 !important;
+        transform: none !important;
+    }
+
+    #pms-emp-edit-page .btn-header-save {
+        height: 38px;
+        padding: 0 1.1rem;
+        border-radius: 10px;
+        border: none;
+        background: #2563eb;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+        font-size: 0.82rem;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        cursor: pointer;
+        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.22);
+        transition: background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    #pms-emp-edit-page .btn-header-save i,
+    #pms-emp-edit-page .btn-submit i {
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+    }
+
+    #pms-emp-edit-page .btn-header-save:hover {
+        background: #1d4ed8;
+        box-shadow: 0 6px 16px rgba(37, 99, 235, 0.3);
+    }
+
+    #pms-emp-edit-page .card-premium {
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 16px !important;
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
+    }
+
+    #pms-emp-edit-page .card-premium:hover {
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
+    }
+
+    #pms-emp-edit-page .card-body-premium {
+        padding: 2.25rem 2.75rem !important;
+    }
+
+    #pms-emp-edit-page #employeeForm {
+        overflow: visible !important;
+    }
+
+    @media (max-width: 768px) {
+        #pms-emp-edit-page .card-body-premium {
+            padding: 1.5rem !important;
+        }
+    }
+
+    #pms-emp-edit-page .section-title {
+        background: transparent !important;
+        border: none !important;
+        border-bottom: 1px solid #f1f5f9 !important;
+        border-radius: 0 !important;
+        padding: 0 0 1rem !important;
+        margin-bottom: 1.5rem !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 1rem !important;
+        box-shadow: none !important;
+        text-transform: none !important;
+        letter-spacing: normal !important;
+    }
+
+    #pms-emp-edit-page .section-title-left {
+        display: flex;
+        align-items: center;
+        gap: 0.85rem;
+    }
+
+    #pms-emp-edit-page .section-icon-box {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: #2563eb;
+        color: #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.95rem;
+        flex-shrink: 0;
+    }
+
+    #pms-emp-edit-page .section-icon-box i {
+        color: #ffffff !important;
+        font-size: 0.95rem !important;
+    }
+
+    #pms-emp-edit-page .section-title-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 0.1rem;
+    }
+
+    #pms-emp-edit-page .section-heading {
+        font-size: 0.88rem;
+        font-weight: 800;
+        color: #1d4ed8;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        line-height: 1.2;
+    }
+
+    #pms-emp-edit-page .section-sub {
+        font-size: 0.78rem;
+        font-weight: 500;
+        color: #64748b;
+        line-height: 1.3;
+    }
+
+    #pms-emp-edit-page .record-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 999px;
+        padding: 0.35rem 0.85rem;
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: #475569;
+        white-space: nowrap;
+    }
+
+    #pms-emp-edit-page .record-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #2563eb;
+        display: inline-block;
+    }
+
+    #pms-emp-edit-page .form-label-premium {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 0.5rem !important;
+        font-size: 0.72rem !important;
+        font-weight: 700 !important;
+        color: #334155 !important;
+        letter-spacing: 0.04em !important;
+        margin-bottom: 0.45rem !important;
+    }
+
+    #pms-emp-edit-page .form-label-premium i {
+        color: #64748b !important;
+        font-size: 0.8rem !important;
+    }
+
+    #pms-emp-edit-page .mandatory-badge {
+        background: #fff1f2 !important;
+        color: #e11d48 !important;
+        border: 1px solid #fecdd3 !important;
+        border-radius: 6px !important;
+        font-size: 0.62rem !important;
+        font-weight: 700 !important;
+        padding: 0.15rem 0.5rem !important;
+    }
+
+    #pms-emp-edit-page .optional-badge {
+        background: #f8fafc !important;
+        color: #64748b !important;
+        border: 1px solid #e2e8f0 !important;
+        border-radius: 6px !important;
+        font-size: 0.62rem !important;
+        font-weight: 700 !important;
+        padding: 0.15rem 0.5rem !important;
+    }
+
+    #pms-emp-edit-page .form-control-premium,
+    #pms-emp-edit-page .form-select-premium {
+        border: 1px solid #d8e0ea !important;
+        border-radius: 10px !important;
+        padding: 0.55rem 0.9rem !important;
+        min-height: 42px;
+        font-size: 0.875rem !important;
+        color: #0f172a !important;
+        background-color: #ffffff !important;
+    }
+
+    #pms-emp-edit-page textarea.form-control-premium {
+        min-height: auto;
+    }
+
+    #pms-emp-edit-page .form-control-premium:focus,
+    #pms-emp-edit-page .form-select-premium:focus {
+        border-color: #2563eb !important;
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12) !important;
+        transform: none !important;
+    }
+
+    #pms-emp-edit-page .input-group-premium {
+        border: 1px solid #d8e0ea !important;
+        border-radius: 10px !important;
+        background: #ffffff;
+    }
+
+    #pms-emp-edit-page .input-group-premium:focus-within {
+        border-color: #2563eb !important;
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12) !important;
+        transform: none !important;
+    }
+
+    #pms-emp-edit-page .input-group-premium .form-control-premium,
+    #pms-emp-edit-page .input-group-premium .form-select-premium {
+        border: none !important;
+        box-shadow: none !important;
+        border-radius: 10px 0 0 10px !important;
+    }
+
+    #pms-emp-edit-page .input-group-premium .mobile-input {
+        border-left: 1px solid #e2e8f0 !important;
+        border-radius: 0 10px 10px 0 !important;
+    }
+
+    #pms-emp-edit-page .input-group-premium .select2-container--bootstrap-5 .select2-selection {
+        min-height: 40px !important;
+    }
+
+    #pms-emp-edit-page .input-group-premium .btn,
+    #pms-emp-edit-page .input-group-premium .input-addon-btn {
+        border: none !important;
+        border-left: 1px solid #e2e8f0 !important;
+        background: #f8fafc !important;
+        color: #475569 !important;
+        min-width: 42px;
+        padding: 0 0.85rem !important;
+        border-radius: 0 !important;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    #pms-emp-edit-page .input-group-premium > .btn:last-child,
+    #pms-emp-edit-page .input-group-premium > .input-addon-btn:last-child {
+        border-radius: 0 9px 9px 0 !important;
+    }
+
+    #pms-emp-edit-page .input-group-premium .btn:hover,
+    #pms-emp-edit-page .input-group-premium .input-addon-btn:hover {
+        background: #f1f5f9 !important;
+        color: #0f172a !important;
+    }
+
+    #pms-emp-edit-page .select2-container--bootstrap-5 .select2-selection {
+        border-radius: 10px !important;
+        border-color: #d8e0ea !important;
+        min-height: 42px !important;
+    }
+
+    #pms-emp-edit-page .action-buttons {
+        border-top: 1px solid #e2e8f0;
+        padding-top: 1.4rem;
+        margin-top: 1.75rem;
+        gap: 0.75rem;
+    }
+
+    #pms-emp-edit-page .btn-cancel {
+        background: #ffffff;
+        color: #334155;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        padding: 0.6rem 1.25rem;
+        font-size: 0.875rem;
+        font-weight: 600;
+    }
+
+    #pms-emp-edit-page .btn-cancel:hover {
+        background: #f8fafc;
+        color: #0f172a;
+        border-color: #94a3b8;
+    }
+
+    #pms-emp-edit-page .btn-submit {
+        background: #2563eb;
+        color: #ffffff;
+        border-radius: 10px;
+        padding: 0.6rem 1.4rem;
+        font-size: 0.875rem;
+        font-weight: 600;
+        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+        transition: background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    #pms-emp-edit-page .btn-submit:hover {
+        background: #1d4ed8;
+        transform: none;
+        box-shadow: 0 6px 16px rgba(37, 99, 235, 0.32);
+    }
+
+    /* Dark Mode Overrides for Edit Employee */
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], body[data-pms-theme="dark"]) #pms-emp-edit-page .page-header-enterprise {
+        background: transparent !important;
+        border: none !important;
+    }
+
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], body[data-pms-theme="dark"]) #pms-emp-edit-page .header-icon-box {
+        background: rgba(37, 99, 235, 0.18);
+        border-color: rgba(96, 165, 250, 0.3);
+        color: #60a5fa;
+    }
+
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], body[data-pms-theme="dark"]) #pms-emp-edit-page .section-title {
+        background: transparent !important;
+        border: none !important;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.16) !important;
+        box-shadow: none !important;
+    }
+
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], body[data-pms-theme="dark"]) #pms-emp-edit-page .section-heading {
+        color: #60a5fa;
+    }
+
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], body[data-pms-theme="dark"]) #pms-emp-edit-page .section-sub {
+        color: #94a3b8;
+    }
+
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], body[data-pms-theme="dark"]) #pms-emp-edit-page .record-pill {
+        background: #0f172a;
+        border-color: rgba(148, 163, 184, 0.25);
+        color: #cbd5e1;
+    }
+
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], body[data-pms-theme="dark"]) #pms-emp-edit-page .input-group-premium .btn,
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], body[data-pms-theme="dark"]) #pms-emp-edit-page .input-group-premium .input-addon-btn {
+        background: #1e293b !important;
+        border-left-color: rgba(148, 163, 184, 0.22) !important;
+        color: #cbd5e1 !important;
+    }
+
+    :is(html[data-pms-theme="dark"], html[data-bs-theme="dark"], html[data-theme="dark"], body[data-pms-theme="dark"]) #pms-emp-edit-page .action-buttons {
+        border-top-color: rgba(148, 163, 184, 0.16);
+    }
+</style>
 @endpush
 
 @push('js')
@@ -1895,12 +2396,6 @@ function toggleExitDate() {
 
 document.addEventListener('DOMContentLoaded', function () {
     toggleExitDate();
-
-    const empInput = $el('employee_id_input');
-    if (empInput) {
-        empInput.readOnly = true;
-        empInput.classList.add('readonly-like-normal');
-    }
 
     document.querySelectorAll('.toggle-password').forEach(btn => {
         btn.addEventListener('click', function () {
@@ -1962,6 +2457,14 @@ document.addEventListener('DOMContentLoaded', function () {
     const form = document.getElementById('employeeForm');
     if (form) {
         form.addEventListener('submit', function (e) {
+            const empIdEl = $el('employee_id_input');
+            if (empIdEl && empIdEl.classList.contains('is-invalid')) {
+                e.preventDefault();
+                empIdEl.focus();
+                alert(($el('employee-id-error') && $el('employee-id-error').textContent) || 'Please enter a unique Employee ID.');
+                return false;
+            }
+
             const dobEl = $el('dob');
             if (dobEl && !dobEl.value) {
                 e.preventDefault();
@@ -2208,12 +2711,16 @@ $(document).ready(function() {
                         $(`#des-row-${res.designation.id} td:nth-child(2)`).text(res.designation.level !== null ? res.designation.level : 'Not Set');
                         $(`#des-row-${res.designation.id} .edit-designation`).data('name', res.designation.name).data('level', res.designation.level !== null ? res.designation.level : '');
                         const $option = $(`#designation_id option[value="${res.designation.id}"]`);
-                        if ($option.length) $option.text(label);
+                        if ($option.length) {
+                            $option.text(label).attr('data-level', res.designation.level !== null ? res.designation.level : '');
+                            if (typeof window.syncReportingToByDesignation === 'function') window.syncReportingToByDesignation();
+                        }
                         Swal.fire({ icon: 'success', title: 'Updated', text: 'Designation updated successfully', timer: 1400, showConfirmButton: false });
                     } else {
                         const newRow = `<tr id="des-row-${res.designation.id}"><td>${res.designation.name}</td><td>${res.designation.level !== null ? res.designation.level : 'Not Set'}</td><td><button type="button" class="btn btn-sm btn-warning edit-designation" data-id="${res.designation.id}" data-name="${res.designation.name}" data-level="${res.designation.level !== null ? res.designation.level : ''}" title="Edit"><i class="fas fa-edit"></i></button> <button type="button" class="btn btn-sm btn-danger delete-designation" data-id="${res.designation.id}" title="Delete"><i class="fas fa-trash"></i></button></td></tr>`;
                         $('#designation-list').append(newRow);
-                        $('#designation_id').append(`<option value="${res.designation.id}">${label}</option>`);
+                        const $newOpt = $('<option>', { value: res.designation.id, text: label }).attr('data-level', res.designation.level !== null ? res.designation.level : '');
+                        $('#designation_id').append($newOpt).val(String(res.designation.id)).trigger('change');
                         Swal.fire({ icon: 'success', title: 'Created', text: 'Designation created successfully', timer: 1400, showConfirmButton: false });
                     }
 
@@ -2394,6 +2901,9 @@ $(document).ready(function() {
             allowClear: true
         });
     }
+
+    @include('admin.employees.partials.reporting-hierarchy-script')
+    @include('admin.employees.partials.employee-id-check-script')
 });
 </script>
 @endpush

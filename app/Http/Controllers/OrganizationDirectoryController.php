@@ -359,7 +359,8 @@ class OrganizationDirectoryController extends Controller
     {
         $role = $employee->normalizedRole();
         $allowedMember = in_array($role, ['employee', 'hr', 'manager'], true)
-            || ($role === 'admin' && $employee->employeeDetail !== null);
+            || ($role === 'admin' && ($employee->employeeDetail !== null
+                || \App\Models\EmployeeDetail::where('reporting_to', $employee->id)->exists()));
 
         abort_unless($allowedMember && is_null($employee->archived_at), 404);
         abort_if(in_array(strtolower((string) optional($employee->employeeDetail)->status), ['inactive', 'notice', 'probation'], true), 404);
