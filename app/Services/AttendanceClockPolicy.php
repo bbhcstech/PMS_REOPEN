@@ -34,6 +34,7 @@ class AttendanceClockPolicy
             return;
         }
         (require database_path('migrations/tenant/2026_10_12_000004_add_clock_window_to_attendance_settings.php'))->up();
+        (require database_path('migrations/tenant/2026_12_01_000002_add_clock_in_radius_to_attendance_settings_table.php'))->up();
         self::$schemaReady = true;
     }
 

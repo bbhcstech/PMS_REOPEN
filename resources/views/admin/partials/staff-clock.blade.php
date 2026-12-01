@@ -18,7 +18,13 @@
         @if($attendance?->clock_out)
             <span class="employee-complete"><i class="bx bx-check-circle"></i> Shift completed</span>
         @endif
-        <form method="POST" action="{{ route('dashboard.clockin') }}" id="employeeClockInForm">
+        @php($officeGeofence = \App\Services\OfficeGeofence::forUser(auth()->user()))
+        <form method="POST" action="{{ route('dashboard.clockin') }}" id="employeeClockInForm"
+            data-office-lat="{{ $officeGeofence['lat'] !== null ? $officeGeofence['lat'] : '' }}"
+            data-office-lng="{{ $officeGeofence['lng'] !== null ? $officeGeofence['lng'] : '' }}"
+            data-office-radius="{{ $officeGeofence['radius'] }}"
+            data-office-address="{{ $officeGeofence['address'] }}"
+            data-user-wfh="{{ $officeGeofence['is_wfh'] ? '1' : '0' }}">
             @csrf
             <input type="hidden" name="clock_in_latitude" id="clockInLatitude">
             <input type="hidden" name="clock_in_longitude" id="clockInLongitude">

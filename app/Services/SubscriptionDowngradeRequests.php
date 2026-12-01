@@ -10,6 +10,7 @@ class SubscriptionDowngradeRequests
     public function create(array $data, Company $company, $user): CompanyComplaint
     {
         abort_unless($user && in_array(strtolower($user->role), ['admin', 'administrator'], true) && (int) $user->company_id === (int) $company->id, 403);
+        ComplaintSchema::ensure();
         return DB::connection('central')->transaction(function () use ($data, $company, $user) {
             $company = Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
             $plan = Plan::standard()->where('is_active', true)->findOrFail($data['requested_plan_id']);
@@ -33,6 +34,7 @@ class SubscriptionDowngradeRequests
         abort_unless(TenantScope::isPlatformAdmin(), 403);
         abort_unless(in_array($decision, ['approved', 'rejected'], true), 422);
         SubscriptionChangeSchema::ensure();
+        ComplaintSchema::ensure();
         return DB::connection('central')->transaction(function () use ($ticketId, $decision) {
             $ticket = CompanyComplaint::findOrFail($ticketId);
             $company = Company::whereKey($ticket->company_id)->lockForUpdate()->firstOrFail();

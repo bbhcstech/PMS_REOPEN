@@ -20,9 +20,11 @@ class AttendanceSetting extends TenantModel
     'office_end_time',
     'clock_out_closes_at',
     'missed_clock_out_status',
+    'clock_in_radius_meters',
   ];
 
   protected $casts = [
     'clock_window_enabled' => 'boolean',
+    'clock_in_radius_meters' => 'integer',
   ];
 }

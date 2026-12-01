@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin\Settings;
 use App\Http\Controllers\Controller;
 use App\Models\CompanySetting;
 use App\Services\CompanyContext;
+use App\Services\OfficeGeofence;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 
@@ -13,6 +14,8 @@ class CompanySettingsController extends Controller
     // Show company settings page
     public function index()
     {
+        OfficeGeofence::ensureCompanySettingsSchema();
+
         $company = CompanySetting::first();
         $currentCompany = app(CompanyContext::class)->current();
 
@@ -35,6 +38,9 @@ class CompanySettingsController extends Controller
         }
         if (empty($company->company_website) && !empty($currentCompany?->website)) {
             $company->company_website = $currentCompany->website;
+        }
+        if (empty($company->company_location) && !empty($currentCompany?->address)) {
+            $company->company_location = $currentCompany->address;
         }
 
         $countryMap = \App\Support\CountryPhone::formMap();
@@ -86,6 +92,8 @@ class CompanySettingsController extends Controller
         if (!in_array($userRole, ['admin', 'superadmin', 'super_admin'])) {
             abort(403, 'Unauthorized. Only administrators can update company settings.');
         }
+
+        OfficeGeofence::ensureCompanySettingsSchema();
 
         // Normalize country code and name
         if ($request->filled('company_country_code') || $request->filled('company_country_name')) {
@@ -158,6 +166,8 @@ class CompanySettingsController extends Controller
                 'max:255'
             ],
             'company_location'     => 'nullable|string|max:255',
+            'company_latitude'     => 'nullable|numeric|between:-90,90',
+            'company_longitude'    => 'nullable|numeric|between:-180,180',
             'company_logo'         => 'nullable|image|mimes:jpeg,png,jpg,gif,svg,webp|max:3072',
         ], [
             'company_name.required'         => 'Company name is required.',
@@ -171,10 +181,24 @@ class CompanySettingsController extends Controller
             'company_phone.required'        => 'Company phone is required.',
             'company_website.url'           => 'Please enter a valid website URL (e.g. https://example.com).',
             'company_website.regex'         => 'Please enter a valid website domain URL (e.g. https://example.com).',
+            'company_latitude.numeric'      => 'Office latitude must be a valid decimal coordinate.',
+            'company_latitude.between'      => 'Office latitude must be between -90 and 90.',
+            'company_longitude.numeric'     => 'Office longitude must be a valid decimal coordinate.',
+            'company_longitude.between'     => 'Office longitude must be between -180 and 180.',
             'company_logo.image'            => 'Uploaded logo must be an image file.',
             'company_logo.mimes'            => 'Allowed logo formats: PNG, JPG, JPEG, GIF, SVG, WEBP.',
             'company_logo.max'              => 'Company logo size must not exceed 3MB.',
         ]);
+
+        $hasLat = isset($validated['company_latitude']) && $validated['company_latitude'] !== '' && $validated['company_latitude'] !== null;
+        $hasLng = isset($validated['company_longitude']) && $validated['company_longitude'] !== '' && $validated['company_longitude'] !== null;
+        if ($hasLat xor $hasLng) {
+            return back()->withInput()->withErrors([
+                $hasLat ? 'company_longitude' : 'company_latitude' => 'Both office latitude and longitude must be provided together.',
+            ]);
+        }
+        $validated['company_latitude'] = $hasLat ? round((float) $validated['company_latitude'], 7) : null;
+        $validated['company_longitude'] = $hasLng ? round((float) $validated['company_longitude'], 7) : null;
 
         // Country-specific phone digit validation
         $countryLookup = $request->input('company_country_name') ?: $validated['company_country_code'];
@@ -243,6 +267,7 @@ class CompanySettingsController extends Controller
                 'email'   => $validated['company_email'],
                 'phone'   => $validated['company_phone'],
                 'website' => $validated['company_website'] ?? null,
+                'address' => $validated['company_location'] ?? null,
             ];
             if (isset($validated['company_logo'])) {
                 $centralUpdate['logo'] = $validated['company_logo'];
@@ -297,6 +322,8 @@ class CompanySettingsController extends Controller
             abort(403, 'Unauthorized. Only administrators can reset company settings.');
         }
 
+        OfficeGeofence::ensureCompanySettingsSchema();
+
         $company = CompanySetting::first();
         if ($company && $company->company_logo && File::exists(public_path($company->company_logo))) {
             File::delete(public_path($company->company_logo));
@@ -327,6 +354,8 @@ class CompanySettingsController extends Controller
         $company->company_phone = null;
         $company->company_website = null;
         $company->company_location = null;
+        $company->company_latitude = null;
+        $company->company_longitude = null;
         $company->company_logo = null;
         $company->save();
 

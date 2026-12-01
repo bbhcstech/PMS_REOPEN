@@ -23,7 +23,7 @@ try {
     // Legacy tenants can also retain working_from NOT NULL without a default.
     DB::table('attendances')->whereNull('working_from')->update(['working_from' => 'office']);
     Schema::table('attendances', fn ($table) => $table->string('working_from')->nullable(false)->change());
-    $response = $dashboard->clockIn($makeRequest(['clock_in_selfie' => $image, 'clock_in_timezone' => 'Asia/Kolkata']));
+    $response = $dashboard->clockIn($makeRequest(['clock_in_selfie' => $image, 'clock_in_timezone' => 'Asia/Kolkata', 'clock_in_latitude' => 22.5726, 'clock_in_longitude' => 88.3639]));
     checkSave($response->getStatusCode() === 200 && $response->getData()->success, 'Legacy tenant clock-in was not confirmed.');
     $line = Attendance::where('user_id', 2)->whereDate('date', '2026-10-14')->firstOrFail();
     $inPhoto = $line->getRawOriginal('clock_in_photo');

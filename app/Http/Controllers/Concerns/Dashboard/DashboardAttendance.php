@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Concerns\Dashboard;
 use App\Models\Attendance;
 use App\Models\AttendanceSetting;
 use App\Models\User;
+use App\Services\OfficeGeofence;
 use App\Services\SystemNotificationService;
 use App\Services\WorkScheduleService;
 use Carbon\Carbon;
@@ -14,20 +15,6 @@ use Illuminate\Support\Facades\Schema;
 
 trait DashboardAttendance
 {
-    private function distanceInMeters(float $lat1, float $lon1, float $lat2, float $lon2): float
-    {
-        $earthRadius = 6371000;
-        $latFrom = deg2rad($lat1);
-        $latTo = deg2rad($lat2);
-        $latDelta = deg2rad($lat2 - $lat1);
-        $lonDelta = deg2rad($lon2 - $lon1);
-
-        $a = sin($latDelta / 2) * sin($latDelta / 2)
-            + cos($latFrom) * cos($latTo) * sin($lonDelta / 2) * sin($lonDelta / 2);
-
-        return $earthRadius * (2 * atan2(sqrt($a), sqrt(1 - $a)));
-    }
-
     private function storeClockInPhoto(string $selfieData, int $userId, string $today, string $phase = 'in'): ?string
     {
         if (! preg_match('/^data:image\/(png|jpe?g);base64,/', $selfieData)) {
@@ -136,22 +123,23 @@ trait DashboardAttendance
     $today = $now->toDateString();
     $userId = auth()->id();
 
-    $lat = isset($validated['clock_in_latitude']) && $validated['clock_in_latitude'] !== ''
+    $lat = isset($validated['clock_in_latitude']) && $validated['clock_in_latitude'] !== '' && $validated['clock_in_latitude'] !== null
         ? (float) $validated['clock_in_latitude']
-        : self::OFFICE_LATITUDE;
+        : null;
 
-    $lng = isset($validated['clock_in_longitude']) && $validated['clock_in_longitude'] !== ''
+    $lng = isset($validated['clock_in_longitude']) && $validated['clock_in_longitude'] !== '' && $validated['clock_in_longitude'] !== null
         ? (float) $validated['clock_in_longitude']
-        : self::OFFICE_LONGITUDE;
+        : null;
 
-    $distance = $this->distanceInMeters(
-        self::OFFICE_LATITUDE,
-        self::OFFICE_LONGITUDE,
-        $lat,
-        $lng
-    );
+    $geofence = OfficeGeofence::authorizeClockIn($actor, $now, $lat, $lng);
+    if (! $geofence['allowed']) {
+        return $this->clockActionResponse($request, (string) $geofence['message'], false);
+    }
 
-    return DB::connection('tenant')->transaction(function () use ($request, $validated, $now, $today, $userId, $lat, $lng, $distance, $timezone) {
+    $distance = $geofence['distance'];
+    $isWfhAssigned = $geofence['is_wfh'];
+
+    return DB::connection('tenant')->transaction(function () use ($request, $validated, $now, $today, $userId, $lat, $lng, $distance, $isWfhAssigned, $timezone) {
         User::whereKey($userId)->lockForUpdate()->firstOrFail();
         // Serialize against concurrent clock-ins using the user's row lock above.
         // A completed employee session still consumes that business day's clock-in.
@@ -173,17 +161,23 @@ trait DashboardAttendance
         $currentLocationLabel = trim((string) ($validated['clock_in_address'] ?? ''));
 
         if ($currentLocationLabel === '') {
-            $currentLocationLabel = 'Current location: '
-                . $lat
-                . ', '
-                . $lng
-                . ' (' . round($distance, 1) . 'm from office)';
+            if ($lat !== null && $lng !== null) {
+                $currentLocationLabel = 'Current location: '
+                    . $lat
+                    . ', '
+                    . $lng
+                    . ($distance !== null ? ' (' . round($distance, 1) . 'm from office)' : '');
+            } else {
+                $currentLocationLabel = $isWfhAssigned ? 'Work From Home' : 'Office location';
+            }
         }
 
         $currentLocationLabel = mb_substr($currentLocationLabel, 0, 255);
 
-        $isWfhAssigned = WorkScheduleService::isUserWfhOnDate($userId, $today);
-        $workFromType = $isWfhAssigned ? 'wfh' : ($distance <= self::OFFICE_RADIUS_METERS ? 'office' : 'field');
+        $radiusMeters = (int) ($geofence['office']['radius'] ?? OfficeGeofence::RADIUS_METERS);
+        $workFromType = $isWfhAssigned
+            ? 'wfh'
+            : (($distance === null || $distance <= $radiusMeters) ? 'office' : 'field');
         $initialStatus = $isWfhAssigned ? 'wfh' : 'present';
 
         $attendanceData = [

@@ -38,12 +38,12 @@ class ComplaintActivity extends Model
     ): self {
         return static::create([
             'complaint_id'   => $complaintId,
-            'actor_type'     => $actorType,
+            'actor_type'     => \Illuminate\Support\Str::limit($actorType, 50, ''),
             'actor_id'       => $actorId,
-            'actor_name'     => $actorName,
-            'action'         => $action,
-            'previous_value' => $prevVal,
-            'new_value'      => $newVal,
+            'actor_name'     => \Illuminate\Support\Str::limit($actorName ?: 'System', 150, ''),
+            'action'         => \Illuminate\Support\Str::limit($action, 100, ''),
+            'previous_value' => $prevVal !== null ? \Illuminate\Support\Str::limit($prevVal, 255, '') : null,
+            'new_value'      => $newVal !== null ? \Illuminate\Support\Str::limit($newVal, 255, '') : null,
             'description'    => $description,
         ]);
     }
