@@ -35,7 +35,7 @@ $jsonRequest = function (array $data) use ($request) {
     return $r;
 };
 Carbon::setTestNow(Carbon::parse('2026-10-16 09:15:00', 'Asia/Kolkata'));
-$inRequest = fn () => $jsonRequest(['clock_in_selfie' => $image, 'clock_in_timezone' => 'Asia/Kolkata', 'user_id' => 1, 'company_id' => 99]);
+$inRequest = fn () => $jsonRequest(['clock_in_selfie' => $image, 'clock_in_timezone' => 'Asia/Kolkata', 'clock_in_latitude' => 22.5726, 'clock_in_longitude' => 88.3639, 'user_id' => 1, 'company_id' => 99]);
 $response = $performClock('in', $inRequest());
 checkSave($response->getStatusCode() === 200 && $response->getData()->success === true, 'JSON clock-in was not confirmed.');
 checkSave($response->getData()->redirect_url === route('dashboard', [], false), 'Confirmed clock-in did not return dashboard location.');

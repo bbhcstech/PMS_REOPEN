@@ -17,6 +17,13 @@ class CompanySetting extends TenantModel
         'company_phone',
         'company_website',
         'company_location',
+        'company_latitude',
+        'company_longitude',
         'company_logo',
+    ];
+
+    protected $casts = [
+        'company_latitude' => 'float',
+        'company_longitude' => 'float',
     ];
 }

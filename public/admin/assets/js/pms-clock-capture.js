@@ -12,7 +12,45 @@
         });
         return Promise.race([promise, timeout]).finally(function () { clearTimeout(timer); });
     }
+    function toNum(value) {
+        if (value === null || value === undefined || value === '') return NaN;
+        return Number(value);
+    }
+    function haversineMeters(lat1, lng1, lat2, lng2) {
+        var earthRadius = 6371000;
+        var toRad = function (v) { return v * Math.PI / 180; };
+        var dLat = toRad(lat2 - lat1);
+        var dLng = toRad(lng2 - lng1);
+        var a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+            + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2))
+            * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        return earthRadius * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
     window.PMSClockCapture = {
+        distanceInMeters: haversineMeters,
+        checkClockLocation: function (officeLocation, isWfh, coords) {
+            var officeLat = toNum(officeLocation && officeLocation.lat);
+            var officeLng = toNum(officeLocation && officeLocation.lng);
+            var hasOffice = Number.isFinite(officeLat) && Number.isFinite(officeLng);
+            var radius = toNum(officeLocation && officeLocation.radius);
+            if (!Number.isFinite(radius) || radius <= 0) radius = 100;
+            var userLat = toNum(coords && coords.latitude);
+            var userLng = toNum(coords && coords.longitude);
+            var hasUser = Number.isFinite(userLat) && Number.isFinite(userLng);
+            var distance = (hasOffice && hasUser) ? haversineMeters(officeLat, officeLng, userLat, userLng) : null;
+            if (!isWfh) {
+                if (!hasOffice) {
+                    return { allowed: false, distance: null, message: 'Office location coordinates are not configured. Ask your company admin to set them in Company Profile.' };
+                }
+                if (!hasUser) {
+                    return { allowed: false, distance: null, message: 'Your GPS location is required to clock in. Allow browser location access and try again.' };
+                }
+                if (distance > radius) {
+                    return { allowed: false, distance: distance, message: 'Clock-in denied: you are ' + Math.round(distance) + 'm from the office. You must be within ' + radius + 'm unless marked as Work From Home.' };
+                }
+            }
+            return { allowed: true, distance: distance, message: null };
+        },
         submit: async function (form) {
             if (!form || submissions.has(form)) return false;
             submissions.add(form);

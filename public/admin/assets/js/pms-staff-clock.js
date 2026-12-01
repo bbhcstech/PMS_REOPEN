@@ -1,12 +1,14 @@
 document.addEventListener('DOMContentLoaded', function () {
-        const officeLocation = {
-            lat: 22.49682,
-            lng: 88.39462,
-            radius: 10,
-            address: '11 Hospital Link Road, Satavisha Building, Kolkata, West Bengal 700075'
-        };
-
         const clockInForm = document.getElementById('employeeClockInForm');
+        const formDataset = clockInForm?.dataset || {};
+        const officeLocation = {
+            lat: formDataset.officeLat !== undefined && formDataset.officeLat !== '' ? Number(formDataset.officeLat) : null,
+            lng: formDataset.officeLng !== undefined && formDataset.officeLng !== '' ? Number(formDataset.officeLng) : null,
+            radius: Number(formDataset.officeRadius) || 100,
+            address: formDataset.officeAddress || 'Company Office'
+        };
+        const isWfhUser = formDataset.userWfh === '1';
+
         const clockInButton = document.getElementById('employeeClockInButton');
         const requirementStatus = document.getElementById('clockRequirementStatus');
         const modal = document.getElementById('clockCameraModal');
@@ -45,17 +47,6 @@ document.addEventListener('DOMContentLoaded', function () {
             text.textContent = message;
             line.append(statusIcon, text);
             requirementStatus.replaceChildren(line);
-        };
-
-        const distanceInMeters = (lat1, lng1, lat2, lng2) => {
-            const earthRadius = 6371000;
-            const toRad = value => value * Math.PI / 180;
-            const dLat = toRad(lat2 - lat1);
-            const dLng = toRad(lng2 - lng1);
-            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
-                + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2))
-                * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-            return earthRadius * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
         };
 
         const stopCamera = () => {
@@ -187,40 +178,66 @@ document.addEventListener('DOMContentLoaded', function () {
                 event.preventDefault();
 
                 try {
+                    const preCheck = window.PMSClockCapture.checkClockLocation(officeLocation, isWfhUser, { latitude: officeLocation.lat, longitude: officeLocation.lng });
+                    if (!isWfhUser && (officeLocation.lat === null || officeLocation.lng === null || !Number.isFinite(officeLocation.lat) || !Number.isFinite(officeLocation.lng))) {
+                        setClockStatus(preCheck.message, 'error');
+                        return;
+                    }
+
                     clockInButton.disabled = true;
                     if (useCamera) useCamera.disabled = true;
+                    let locationRejected = false;
                     const cameraReady = openCamera();
-                    cameraReady.catch(error => { closeCameraModal(); setClockStatus(window.PMSClockCapture.cameraError(error), 'error'); });
+                    cameraReady.catch(error => {
+                        if (locationRejected) return;
+                        closeCameraModal();
+                        setClockStatus(window.PMSClockCapture.cameraError(error), 'error');
+                    });
                     setClockStatus('Detecting location...', 'info');
 
-                    let currentLat = officeLocation.lat || 0;
-                    let currentLng = officeLocation.lng || 0;
+                    let currentLat = null;
+                    let currentLng = null;
                     let positionAccuracy = 0;
-                    let locationLabel = officeLocation.address || 'Default location';
+                    let locationLabel = isWfhUser ? 'Work From Home' : (officeLocation.address || 'Company Office');
+                    let coords = null;
 
-                    // 1. Try to get geolocation, with graceful fallback on permission error or timeout
                     try {
                         const position = await requestLocation();
-                        currentLat = position.coords.latitude;
-                        currentLng = position.coords.longitude;
-                        positionAccuracy = Math.round(position.coords.accuracy || 0);
-                        const distance = distanceInMeters(officeLocation.lat, officeLocation.lng, currentLat, currentLng);
-                        const coordinateLabel = `${currentLat.toFixed(8)}, ${currentLng.toFixed(8)} (${distance.toFixed(1)}m from office)`;
+                        coords = position.coords;
+                        currentLat = coords.latitude;
+                        currentLng = coords.longitude;
+                        positionAccuracy = Math.round(coords.accuracy || 0);
+                    } catch (locErr) {
+                        console.warn('Geolocation permission error or unavailable:', locErr);
+                    }
 
+                    const geoCheck = window.PMSClockCapture.checkClockLocation(officeLocation, isWfhUser, coords);
+                    if (!geoCheck.allowed) {
+                        locationRejected = true;
+                        closeCameraModal();
+                        selfieInput.value = '';
+                        canSubmitClockIn = false;
+                        setClockStatus(geoCheck.message, 'error');
+                        return;
+                    }
+
+                    if (coords) {
+                        const distText = geoCheck.distance !== null ? ` (${geoCheck.distance.toFixed(1)}m from office)` : '';
+                        const coordinateLabel = `${currentLat.toFixed(8)}, ${currentLng.toFixed(8)}${distText}`;
                         try {
                             const placeName = await reverseGeocodeLocation(currentLat, currentLng);
                             locationLabel = placeName ? `${placeName} | ${coordinateLabel}` : `Current location: ${coordinateLabel}`;
                         } catch (lookupError) {
                             locationLabel = `Current location: ${coordinateLabel}`;
                         }
-                    } catch (locErr) {
-                        console.warn('Geolocation permission error or unavailable:', locErr);
-                        setClockStatus('Location permission unavailable. Using default location.', 'info');
+                        latitudeInput.value = currentLat.toFixed(8);
+                        longitudeInput.value = currentLng.toFixed(8);
+                        accuracyInput.value = positionAccuracy;
+                    } else {
+                        latitudeInput.value = '';
+                        longitudeInput.value = '';
+                        accuracyInput.value = '';
                     }
-
-                    latitudeInput.value = (parseFloat(currentLat) || 0).toFixed(8);
-                    longitudeInput.value = (parseFloat(currentLng) || 0).toFixed(8);
-                    accuracyInput.value = positionAccuracy;
                     addressInput.value = locationLabel;
 
                     // 2. Open the camera; permission errors must not clock in

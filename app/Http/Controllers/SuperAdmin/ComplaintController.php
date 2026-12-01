@@ -56,6 +56,7 @@ class ComplaintController extends Controller
     public function index(Request $request): View
     {
         $this->authorizeSuperAdmin();
+        \App\Services\ComplaintSchema::ensure();
 
         $companies = Company::on('central')->orderBy('name', 'asc')->get();
         $superAdmins = SuperAdmin::on('central')->orderBy('name', 'asc')->get();
@@ -312,6 +313,7 @@ class ComplaintController extends Controller
     public function show($id): View|JsonResponse
     {
         $this->authorizeSuperAdmin();
+        \App\Services\ComplaintSchema::ensure();
 
         $ticket = CompanyComplaint::on('central')
             ->with(['company', 'conversations', 'attachments', 'activities', 'assignedSuperAdmin'])
@@ -446,8 +448,8 @@ class ComplaintController extends Controller
             ->where('complaint_id', $ticket->id)
             ->findOrFail($attachmentId);
 
-        $filePath = public_path($attachment->file_path);
-        if (!file_exists($filePath)) {
+        $filePath = $this->complaintService->resolveAttachmentPath((string) $attachment->file_path);
+        if (! $filePath) {
             abort(404, 'Attachment file not found.');
         }
 

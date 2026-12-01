@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\{Auth, Blade};
 });
 Auth::guard('web')->setUser(User::findOrFail(2));
 Carbon::setTestNow(Carbon::parse('2026-10-19 09:00:00', 'Asia/Kolkata'));
-$clockRequest = fn () => $request(['clock_in_selfie' => $image, 'clock_in_timezone' => 'Asia/Kolkata']);
+$clockRequest = fn () => $request(['clock_in_selfie' => $image, 'clock_in_timezone' => 'Asia/Kolkata', 'clock_in_latitude' => 22.5726, 'clock_in_longitude' => 88.3639]);
 $dashboard->clockIn($clockRequest());
 $line = Attendance::where('user_id', 2)->whereDate('date', '2026-10-19')->firstOrFail();
 $photo = $line->getRawOriginal('clock_in_photo');

@@ -34,10 +34,11 @@
     $clockOutLabel = $attendance && $attendance->clock_out ? Carbon::parse($attendance->clock_out)->format('h:i A') : 'Pending';
     $todayStatus = $attendance && $attendance->status ? str_replace('_', ' ', ucfirst($attendance->status)) : 'No Entry';
     $workedDurationLabel = $attendance && $attendance->clock_in && $attendance->clock_out ? $attendance->total_duration : '00:00:00';
-    $officeLatitude = $officeLatitude ?? 22.49682;
-    $officeLongitude = $officeLongitude ?? 88.39462;
-    $officeRadiusMeters = $officeRadiusMeters ?? 10;
-    $officeAddress = $officeAddress ?? '11 Hospital Link Road, Satavisha Building, Kolkata, West Bengal 700075';
+    $officeLatitude = $officeLatitude ?? null;
+    $officeLongitude = $officeLongitude ?? null;
+    $officeRadiusMeters = $officeRadiusMeters ?? \App\Services\OfficeGeofence::RADIUS_METERS;
+    $officeAddress = $officeAddress ?? 'Company Office';
+    $isWfhToday = $isWfhToday ?? false;
 @endphp
 <style>
     .role-dashboard-shell {
@@ -943,7 +944,7 @@
                         @if ($attendance && $attendance->clock_out)
                             <span class="employee-complete justify-content-center mb-2"><i class="bx bx-check-circle"></i> Shift Completed</span>
                         @endif
-                        <form method="POST" action="{{ route('dashboard.clockin') }}" id="employeeClockInForm">
+                        <form method="POST" action="{{ route('dashboard.clockin') }}" id="employeeClockInForm" data-user-wfh="{{ $isWfhToday ? '1' : '0' }}">
                             @csrf
                             <input type="hidden" name="clock_in_latitude" id="clockInLatitude">
                             <input type="hidden" name="clock_in_longitude" id="clockInLongitude">
@@ -957,7 +958,7 @@
                         </form>
                         @include('admin.partials.clock-window-note')
                         <div class="clock-requirements" id="clockRequirementStatus">
-                            <div class="clock-status-line"><i class="bx bx-map-pin"></i><span>Share current location to save your clock-in place.</span></div>
+                            <div class="clock-status-line"><i class="bx bx-map-pin"></i><span>{{ $isWfhToday ? 'Work From Home assigned: you can clock in from any location.' : 'Must be within ' . $officeRadiusMeters . 'm of office location to clock in.' }}</span></div>
                             <div class="clock-status-line"><i class="bx bx-camera"></i><span>Capture photo to complete clock in.</span></div>
                         </div>
                     @endif
@@ -1575,6 +1576,7 @@
     };
 
     const clockInForm = document.getElementById('employeeClockInForm');
+    const isWfhUser = clockInForm?.dataset?.userWfh === '1';
     const clockInButton = document.getElementById('employeeClockInButton');
     const requirementStatus = document.getElementById('clockRequirementStatus');
     const modal = document.getElementById('clockCameraModal');
@@ -1605,17 +1607,6 @@
         const icon = type === 'success' ? 'bx-check-circle' : (type === 'error' ? 'bx-error-circle' : 'bx-info-circle');
         const className = type === 'error' ? 'clock-status-line is-error' : 'clock-status-line';
         requirementStatus.innerHTML = `<div class="${className}"><i class="bx ${icon}"></i><span>${message}</span></div>`;
-    };
-
-    const distanceInMeters = (lat1, lng1, lat2, lng2) => {
-        const earthRadius = 6371000;
-        const toRad = value => value * Math.PI / 180;
-        const dLat = toRad(lat2 - lat1);
-        const dLng = toRad(lng2 - lng1);
-        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
-            + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2))
-            * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-        return earthRadius * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
     };
 
     const stopCamera = () => {
@@ -1745,31 +1736,68 @@
             event.preventDefault();
 
             try {
+                if (!isWfhUser && (officeLocation.lat === null || officeLocation.lng === null || officeLocation.lat === '' || officeLocation.lng === '')) {
+                    setClockStatus(window.PMSClockCapture.checkClockLocation(officeLocation, false, null).message, 'error');
+                    return;
+                }
+
                 clockInButton.disabled = true;
-                    if (useCamera) useCamera.disabled = true;
-                    const cameraReady = openCamera();
-                    cameraReady.catch(error => { closeCameraModal(); setClockStatus(window.PMSClockCapture.cameraError(error), 'error'); });
+                if (useCamera) useCamera.disabled = true;
+                let locationRejected = false;
+                const cameraReady = openCamera();
+                cameraReady.catch(error => {
+                    if (locationRejected) return;
+                    closeCameraModal();
+                    setClockStatus(window.PMSClockCapture.cameraError(error), 'error');
+                });
                 setClockStatus('Requesting current location permission...', 'info');
-                const position = await requestLocation();
-                const currentLat = position.coords.latitude;
-                const currentLng = position.coords.longitude;
-                const distance = distanceInMeters(officeLocation.lat, officeLocation.lng, currentLat, currentLng);
-                const coordinateLabel = `${currentLat.toFixed(8)}, ${currentLng.toFixed(8)} (${distance.toFixed(1)}m from office)`;
 
-                latitudeInput.value = currentLat.toFixed(8);
-                longitudeInput.value = currentLng.toFixed(8);
-                accuracyInput.value = Math.round(position.coords.accuracy || 0);
-
-                setClockStatus('Finding exact location name...', 'info');
+                let coords = null;
+                let currentLat = null;
+                let currentLng = null;
                 try {
-                    const placeName = await reverseGeocodeLocation(currentLat, currentLng);
-                    addressInput.value = placeName
-                        ? `${placeName} | ${coordinateLabel}`
-                        : `Current location: ${coordinateLabel}`;
-                    setClockStatus(`${placeName || 'Location captured'} detected. Opening camera...`, 'success');
-                } catch (lookupError) {
-                    addressInput.value = `Current location: ${coordinateLabel}`;
-                    setClockStatus(`Location captured. Opening camera...`, 'success');
+                    const position = await requestLocation();
+                    coords = position.coords;
+                    currentLat = coords.latitude;
+                    currentLng = coords.longitude;
+                } catch (locErr) {
+                    console.warn('Geolocation permission error or unavailable:', locErr);
+                }
+
+                const geoCheck = window.PMSClockCapture.checkClockLocation(officeLocation, isWfhUser, coords);
+                if (!geoCheck.allowed) {
+                    locationRejected = true;
+                    closeCameraModal();
+                    selfieInput.value = '';
+                    canSubmitClockIn = false;
+                    setClockStatus(geoCheck.message, 'error');
+                    return;
+                }
+
+                if (coords) {
+                    const distText = geoCheck.distance !== null ? ` (${geoCheck.distance.toFixed(1)}m from office)` : '';
+                    const coordinateLabel = `${currentLat.toFixed(8)}, ${currentLng.toFixed(8)}${distText}`;
+                    latitudeInput.value = currentLat.toFixed(8);
+                    longitudeInput.value = currentLng.toFixed(8);
+                    accuracyInput.value = Math.round(coords.accuracy || 0);
+
+                    setClockStatus('Finding exact location name...', 'info');
+                    try {
+                        const placeName = await reverseGeocodeLocation(currentLat, currentLng);
+                        addressInput.value = placeName
+                            ? `${placeName} | ${coordinateLabel}`
+                            : `Current location: ${coordinateLabel}`;
+                        setClockStatus(`${placeName || 'Location captured'} detected. Opening camera...`, 'success');
+                    } catch (lookupError) {
+                        addressInput.value = `Current location: ${coordinateLabel}`;
+                        setClockStatus('Location captured. Opening camera...', 'success');
+                    }
+                } else {
+                    latitudeInput.value = '';
+                    longitudeInput.value = '';
+                    accuracyInput.value = '';
+                    addressInput.value = 'Work From Home';
+                    setClockStatus('Work From Home verified. Opening camera...', 'success');
                 }
 
                 await cameraReady; if (useCamera) useCamera.disabled = false;

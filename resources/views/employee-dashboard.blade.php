@@ -34,10 +34,11 @@
     $ticketChart = [max(0, (int) $openTicketsCount), max(0, (int) $resolvedTickets)];
     $weeklyTotalHours = $weekAttendance['totalHours'];
     $attendancePercent = $weekAttendance['percent'];
-    $officeLatitude = 22.49682;
-    $officeLongitude = 88.39462;
-    $officeRadiusMeters = 10;
-    $officeAddress = '11 Hospital Link Road, Satavisha Building, Kolkata, West Bengal 700075';
+    $officeLatitude = $officeLatitude ?? null;
+    $officeLongitude = $officeLongitude ?? null;
+    $officeRadiusMeters = $officeRadiusMeters ?? \App\Services\OfficeGeofence::RADIUS_METERS;
+    $officeAddress = $officeAddress ?? 'Company Office';
+    $isWfhToday = $isWfhToday ?? false;
     $attendancePolicy = $attendancePolicy ?? null;
     $lateTime = $attendancePolicy?->late_time ?? '09:30:00';
     $halfDayMinutes = (int) ($attendancePolicy?->half_day_threshold_minutes ?? 510);
@@ -1396,11 +1397,11 @@
                 <div class="welcome-policy-grid">
                     <div class="welcome-policy-item">
                         <strong><i class="bx bx-map-pin me-1"></i> Location Required</strong>
-                        <span>Clock in is allowed after sharing your current location.</span>
+                        <span>Clock in requires your current location within {{ $officeRadiusMeters }}m of the office (Work From Home employees can clock in from anywhere).</span>
                     </div>
                     <div class="welcome-policy-item">
                         <strong><i class="bx bx-current-location me-1"></i> Office Radius</strong>
-                        <span>Your distance from 11 Hospital Link Road, Satavisha Building, Kolkata, West Bengal 700075 will be recorded.</span>
+                        <span>You must be within {{ $officeRadiusMeters }}m of {{ $officeAddress }} to clock in, unless assigned Work From Home.</span>
                     </div>
                     <div class="welcome-policy-item">
                         <strong><i class="bx bx-camera me-1"></i> Photo Capture</strong>
@@ -1455,7 +1456,7 @@
                             @elseif ($attendance && $attendance->clock_out)
                                 <span class="employee-complete mb-2" role="status"><i class="bx bx-check-circle"></i> Shift Completed</span>
                             @else
-                                <form method="POST" action="{{ route('dashboard.clockin') }}" id="employeeClockInForm">
+                                <form method="POST" action="{{ route('dashboard.clockin') }}" id="employeeClockInForm" data-user-wfh="{{ $isWfhToday ? '1' : '0' }}">
                                     @csrf
                                     <input type="hidden" name="clock_in_latitude" id="clockInLatitude">
                                     <input type="hidden" name="clock_in_longitude" id="clockInLongitude">
@@ -1469,7 +1470,7 @@
                                 </form>
                                 @include('admin.partials.clock-window-note')
                                 <div class="clock-requirements" id="clockRequirementStatus">
-                                    <div class="clock-status-line"><i class="bx bx-map-pin"></i><span>Share current location to save your clock-in place.</span></div>
+                                    <div class="clock-status-line"><i class="bx bx-map-pin"></i><span>{{ $isWfhToday ? 'Work From Home assigned: you can clock in from any location.' : 'Must be within ' . $officeRadiusMeters . 'm of office location to clock in.' }}</span></div>
                                     <div class="clock-status-line"><i class="bx bx-camera"></i><span>Capture photo to complete clock in.</span></div>
                                 </div>
                             @endif
@@ -2475,6 +2476,7 @@ window.saveEmployeeTask = function(submitBtn, taskId) {
         };
 
         const clockInForm = document.getElementById('employeeClockInForm');
+        const isWfhUser = clockInForm?.dataset?.userWfh === '1';
         const clockInButton = document.getElementById('employeeClockInButton');
         const requirementStatus = document.getElementById('clockRequirementStatus');
         const modal = document.getElementById('clockCameraModal');
@@ -2506,17 +2508,6 @@ window.saveEmployeeTask = function(submitBtn, taskId) {
             const icon = type === 'success' ? 'bx-check-circle' : (type === 'error' ? 'bx-error-circle' : 'bx-info-circle');
             const className = type === 'error' ? 'clock-status-line is-error' : 'clock-status-line';
             requirementStatus.innerHTML = `<div class="${className}"><i class="bx ${icon}"></i><span>${message}</span></div>`;
-        };
-
-        const distanceInMeters = (lat1, lng1, lat2, lng2) => {
-            const earthRadius = 6371000;
-            const toRad = value => value * Math.PI / 180;
-            const dLat = toRad(lat2 - lat1);
-            const dLng = toRad(lng2 - lng1);
-            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
-                + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2))
-                * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-            return earthRadius * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
         };
 
         const stopCamera = () => {
@@ -2648,40 +2639,65 @@ window.saveEmployeeTask = function(submitBtn, taskId) {
                 event.preventDefault();
 
                 try {
+                    if (!isWfhUser && (officeLocation.lat === null || officeLocation.lng === null || officeLocation.lat === '' || officeLocation.lng === '')) {
+                        setClockStatus(window.PMSClockCapture.checkClockLocation(officeLocation, false, null).message, 'error');
+                        return;
+                    }
+
                     clockInButton.disabled = true;
                     if (useCamera) useCamera.disabled = true;
+                    let locationRejected = false;
                     const cameraReady = openCamera();
-                    cameraReady.catch(error => { closeCameraModal(); setClockStatus(window.PMSClockCapture.cameraError(error), 'error'); });
+                    cameraReady.catch(error => {
+                        if (locationRejected) return;
+                        closeCameraModal();
+                        setClockStatus(window.PMSClockCapture.cameraError(error), 'error');
+                    });
                     setClockStatus('Detecting location...', 'info');
 
-                    let currentLat = officeLocation.lat || 0;
-                    let currentLng = officeLocation.lng || 0;
+                    let currentLat = null;
+                    let currentLng = null;
                     let positionAccuracy = 0;
-                    let locationLabel = officeLocation.address || 'Default location';
+                    let locationLabel = isWfhUser ? 'Work From Home' : (officeLocation.address || 'Company Office');
+                    let coords = null;
 
-                    // 1. Try to get geolocation, with graceful fallback on permission error or timeout
                     try {
                         const position = await requestLocation();
-                        currentLat = position.coords.latitude;
-                        currentLng = position.coords.longitude;
-                        positionAccuracy = Math.round(position.coords.accuracy || 0);
-                        const distance = distanceInMeters(officeLocation.lat, officeLocation.lng, currentLat, currentLng);
-                        const coordinateLabel = `${currentLat.toFixed(8)}, ${currentLng.toFixed(8)} (${distance.toFixed(1)}m from office)`;
+                        coords = position.coords;
+                        currentLat = coords.latitude;
+                        currentLng = coords.longitude;
+                        positionAccuracy = Math.round(coords.accuracy || 0);
+                    } catch (locErr) {
+                        console.warn('Geolocation permission error or unavailable:', locErr);
+                    }
 
+                    const geoCheck = window.PMSClockCapture.checkClockLocation(officeLocation, isWfhUser, coords);
+                    if (!geoCheck.allowed) {
+                        locationRejected = true;
+                        closeCameraModal();
+                        selfieInput.value = '';
+                        canSubmitClockIn = false;
+                        setClockStatus(geoCheck.message, 'error');
+                        return;
+                    }
+
+                    if (coords) {
+                        const distText = geoCheck.distance !== null ? ` (${geoCheck.distance.toFixed(1)}m from office)` : '';
+                        const coordinateLabel = `${currentLat.toFixed(8)}, ${currentLng.toFixed(8)}${distText}`;
                         try {
                             const placeName = await reverseGeocodeLocation(currentLat, currentLng);
                             locationLabel = placeName ? `${placeName} | ${coordinateLabel}` : `Current location: ${coordinateLabel}`;
                         } catch (lookupError) {
                             locationLabel = `Current location: ${coordinateLabel}`;
                         }
-                    } catch (locErr) {
-                        console.warn('Geolocation permission error or unavailable:', locErr);
-                        setClockStatus('Location permission unavailable. Using default location.', 'info');
+                        latitudeInput.value = currentLat.toFixed(8);
+                        longitudeInput.value = currentLng.toFixed(8);
+                        accuracyInput.value = positionAccuracy;
+                    } else {
+                        latitudeInput.value = '';
+                        longitudeInput.value = '';
+                        accuracyInput.value = '';
                     }
-
-                    latitudeInput.value = (parseFloat(currentLat) || 0).toFixed(8);
-                    longitudeInput.value = (parseFloat(currentLng) || 0).toFixed(8);
-                    accuracyInput.value = positionAccuracy;
                     addressInput.value = locationLabel;
 
                     // 2. Open the camera; permission errors must not clock in

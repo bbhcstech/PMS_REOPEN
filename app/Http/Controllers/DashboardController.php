@@ -29,14 +29,6 @@ class DashboardController extends Controller
     use DashboardSearch;
     use DashboardReports;
 
-    private const OFFICE_LATITUDE = 22.49682;
-
-    private const OFFICE_LONGITUDE = 88.39462;
-
-    private const OFFICE_RADIUS_METERS = 10;
-
-    private const OFFICE_ADDRESS = '11 Hospital Link Road, Satavisha Building, Kolkata, West Bengal 700075';
-
     public function index()
     {
         $user = auth()->user();
@@ -385,6 +377,13 @@ class DashboardController extends Controller
         $tasks = $myTasks;
 
         $dashboardStatusCharts = app(\App\Services\EmployeeDashboardCharts::class)->forUser($user);
+        $officeGeofence = \App\Services\OfficeGeofence::forUser($user, Carbon::now($employeeTimezone));
+        $officeLatitude = $officeGeofence['lat'];
+        $officeLongitude = $officeGeofence['lng'];
+        $officeRadiusMeters = $officeGeofence['radius'];
+        $officeAddress = $officeGeofence['address'];
+        $isWfhToday = $officeGeofence['is_wfh'];
+
         return view('employee-dashboard', compact(
             'dashboardStatusCharts',
             'employeeTimezone',
@@ -394,6 +393,11 @@ class DashboardController extends Controller
             'myProjects',
             'attendance',
             'attendancePolicy',
+            'officeLatitude',
+            'officeLongitude',
+            'officeRadiusMeters',
+            'officeAddress',
+            'isWfhToday',
             'weekDays',
             'weekAttendance',
             'openTasksCount',
